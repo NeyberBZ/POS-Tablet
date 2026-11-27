@@ -1,0 +1,138 @@
+---
+import { ClientRouter } from 'astro:transitions';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  activeTab: 'inicio' | 'pos' | 'ventas' | 'almacen' | 'stock' | 'gastos' | 'caja';
+}
+const { title, activeTab } = Astro.props;
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>{title} | POS</title>
+    <ClientRouter />
+    <script is:inline>
+      window.addEventListener('online', () => {
+        window.dispatchEvent(new Event('pos:sync-offline'));
+      });
+      function obtenerUsuarioActivo() {
+        try {
+          const raw = localStorage.getItem('pos_usuario_activo');
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function verificarAcceso() {
+        const user = obtenerUsuarioActivo();
+        if (!user) {
+          window.location.replace('/login');
+          return;
+        }
+        const path = window.location.pathname.replace(/\/+$/, '') || '/';
+        if (
+          user.rol === 'cajero' && 
+          path !== '/' && 
+          path !== '/ventas' &&
+          path !== '/gastos'
+        ) {
+          window.location.replace('/');
+        }
+      }
+
+      function actualizarItemsNav() {
+        const user = obtenerUsuarioActivo();
+        const esCajero = user?.rol === 'cajero';
+
+        document.querySelectorAll('nav [data-admin-only="true"]').forEach((item) => {
+          item.classList.toggle('hidden', esCajero);
+        });
+      }
+
+      function sincronizarLayout() {
+        verificarAcceso();
+        actualizarItemsNav();
+      }
+
+      sincronizarLayout();
+      document.addEventListener('astro:page-load', sincronizarLayout);
+      window.addEventListener('storage', actualizarItemsNav);
+    </script>
+  </head>
+  <body class="min-h-screen pb-28 md:pb-10 md:pl-28 select-none">
+    <main class="max-w-5xl mx-auto px-4 pt-5 pb-6">
+      <slot />
+    </main>
+
+    <!-- Dock Flotante Inferior (Móvil) / Lateral (Tablet+) -->
+    <nav class="fixed bottom-4 left-4 right-4 md:top-6 md:bottom-6 md:left-4 md:right-auto md:w-20 z-50">
+      <div class="payno-card rounded-full md:rounded-[32px] px-3 py-2 md:py-5 md:px-2 flex md:flex-col items-center justify-around md:justify-between h-16 md:h-full max-w-md mx-auto">
+
+        <a
+          href="/caja"
+          data-admin-only="true"
+          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'caja' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+            <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+          </svg>
+          <span>Caja</span>
+        </a>
+
+        <a
+          href="/ventas"
+          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'ventas' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+            <path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>
+          </svg>
+          <span>Ventas</span>
+        </a>
+
+        <!-- Botón Central Elevado (+) -> Punto de Venta -->
+        <a
+          href="/"
+          aria-label="Nueva Venta"
+          class="payno-btn-primary w-13 h-13 -mt-5 md:mt-0 rounded-full flex items-center justify-center active:scale-95 transition shrink-0"
+        >
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        </a>
+
+        <a
+          href="/almacen"
+          data-admin-only="true"
+          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'almacen' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
+          </svg>
+          <span>Almacén</span>
+        </a>
+
+        <a
+          href="/gastos"
+          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'gastos' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/>
+            <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/>
+            <path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>
+          </svg>
+          <span>Gastos</span>
+        </a>
+
+      </div>
+    </nav>
+  </body>
+</html>

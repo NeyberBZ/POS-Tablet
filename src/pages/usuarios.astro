@@ -1,0 +1,8 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import UsuariosView from '../components/UsuariosView';
+---
+
+<AppLayout title="Usuarios" activeTab="caja">
+  <UsuariosView client:only="react" />
+</AppLayout>

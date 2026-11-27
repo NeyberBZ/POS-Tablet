@@ -1,0 +1,22 @@
+---
+import '../styles/global.css';
+import LoginView from '../components/LoginView';
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Acceso | POS</title>
+    <script is:inline>
+      // Si ya tiene sesión activa, entra directo al POS
+      if (localStorage.getItem('pos_usuario_activo')) {
+        window.location.replace('/');
+      }
+    </script>
+  </head>
+  <body class="select-none">
+    <LoginView client:only="react" />
+  </body>
+</html>

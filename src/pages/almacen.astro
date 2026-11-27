@@ -1,0 +1,8 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import AlmacenView from '../components/AlmacenView';
+---
+
+<AppLayout title="Almacén" activeTab="almacen">
+  <AlmacenView client:only="react" />
+</AppLayout>

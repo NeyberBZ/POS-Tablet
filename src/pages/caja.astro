@@ -1,0 +1,8 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import CajaView from '../components/CajaView';
+---
+
+<AppLayout title="Caja" activeTab="caja">
+  <CajaView client:only="react" />
+</AppLayout>

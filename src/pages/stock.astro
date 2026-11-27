@@ -1,0 +1,8 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import StockView from '../components/StockView';
+---
+
+<AppLayout title="Stock" activeTab="stock">
+  <StockView client:only="react" />
+</AppLayout>
