@@ -1,5 +1,6 @@
 ---
 import { ClientRouter } from 'astro:transitions';
+import { Toaster } from "sonner";
 import '../styles/global.css';
 
 interface Props {
@@ -134,5 +135,7 @@ const { title, activeTab } = Astro.props;
 
       </div>
     </nav>
+
+    <Toaster client:load position="top-center" richColors />
   </body>
 </html>

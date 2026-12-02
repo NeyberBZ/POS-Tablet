@@ -8,6 +8,8 @@ import {
   encolarOperacionOffline,
 } from "../lib/offlineDb";
 import { sincronizarColaOffline } from "../lib/syncOffline";
+import { toast } from "sonner";
+import Swal from "sweetalert2";
 import {
   AlertCircle,
   ShoppingCart,
@@ -35,6 +37,25 @@ interface CartItem extends ProductoVenta {
   cantidad: number;
 }
 
+export type MetodoPago =
+  | "efectivo"
+  | "yape"
+  | "plin"
+  | "tarjeta"
+  | "dale"
+  | "sip"
+  | "otros";
+
+const METODOS_PAGO: { id: MetodoPago; label: string }[] = [
+  { id: "efectivo", label: "Efectivo" },
+  { id: "yape", label: "Yape" },
+  { id: "plin", label: "Plin" },
+  { id: "tarjeta", label: "Tarjeta" },
+  { id: "dale", label: "Dale" },
+  { id: "sip", label: "SIP" },
+  { id: "otros", label: "Otros" },
+];
+
 const PRODS_CACHE_KEY = "pos_productos_cache";
 const TOP_IDS_CACHE_KEY = "pos_top_vendidos_ids";
 
@@ -47,6 +68,14 @@ function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
   const porSku = skuTexto.length > 0 && skuTexto.includes(q);
 
   return porNombre || porSku;
+}
+
+function abreviaturaMetodo(label: string): string {
+  const palabras = label.trim().split(/\s+/).filter(Boolean);
+  if (palabras.length >= 2) {
+    return (palabras[0][0] + palabras[1][0]).toUpperCase();
+  }
+  return (palabras[0]?.slice(0, 2) ?? "").toUpperCase();
 }
 
 export async function consultarProductosOffline(
@@ -90,9 +119,7 @@ export default function PosView() {
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [busqueda, setBusqueda] = useState("");
-  const [metodoPago, setMetodoPago] = useState<
-    "efectivo" | "tarjeta" | "yape_plin"
-  >("efectivo");
+  const [metodoPago, setMetodoPago] = useState<MetodoPago>("efectivo");
   const [procesando, setProcesando] = useState(false);
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
@@ -119,6 +146,29 @@ export default function PosView() {
     await guardarDatoLocal(TOP_IDS_CACHE_KEY, ids);
   }
 
+  // Sincroniza stock en carrito si otro cajero redujo el stock disponible
+  function ajustarCarritoConStock(listaActualizada: ProductoVenta[]) {
+    const mapaStock = new Map(
+      listaActualizada.map((p) => [p.id, Number(p.stock_actual)]),
+    );
+
+    setCart(
+      (prev) =>
+        prev
+          .map((item) => {
+            const stockDisp = mapaStock.get(item.id);
+            if (stockDisp === undefined) return item;
+            if (stockDisp <= 0) return null;
+            return {
+              ...item,
+              stock_actual: stockDisp,
+              cantidad: Math.min(item.cantidad, stockDisp),
+            };
+          })
+          .filter(Boolean) as CartItem[],
+    );
+  }
+
   async function sincronizarPos() {
     const online = typeof navigator === "undefined" ? true : navigator.onLine;
     setModoOffline(!online);
@@ -139,6 +189,7 @@ export default function PosView() {
 
       if (data.productos) {
         await persistirProductos(data.productos);
+        ajustarCarritoConStock(data.productos);
       }
 
       if (Array.isArray(data.top_vendidos_ids)) {
@@ -176,10 +227,86 @@ export default function PosView() {
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
 
+    // Suscripción Realtime a cambios de stock en productos
+    const canalStock = supabase
+      .channel("pos-stock-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "productos" },
+        async (payload) => {
+          const nuevo = payload.new as Partial<ProductoVenta> & {
+            activo?: boolean;
+          };
+          const viejo = payload.old as { id?: string };
+
+          setProductos((prev) => {
+            let siguiente = [...prev];
+
+            if (payload.eventType === "DELETE" && viejo?.id) {
+              siguiente = siguiente.filter((p) => p.id !== viejo.id);
+            } else if (nuevo?.id) {
+              if (nuevo.activo === false) {
+                siguiente = siguiente.filter((p) => p.id !== nuevo.id);
+              } else {
+                const existe = siguiente.some((p) => p.id === nuevo.id);
+                if (existe) {
+                  siguiente = siguiente.map((p) =>
+                    p.id === nuevo.id
+                      ? {
+                          ...p,
+                          sku: nuevo.sku !== undefined ? nuevo.sku : p.sku,
+                          nombre: nuevo.nombre ?? p.nombre,
+                          precio_venta:
+                            nuevo.precio_venta !== undefined
+                              ? Number(nuevo.precio_venta)
+                              : p.precio_venta,
+                          stock_actual:
+                            nuevo.stock_actual !== undefined
+                              ? Number(nuevo.stock_actual)
+                              : p.stock_actual,
+                          imagen_url:
+                            nuevo.imagen_url !== undefined
+                              ? nuevo.imagen_url
+                              : p.imagen_url,
+                        }
+                      : p,
+                  );
+                } else if (
+                  nuevo.nombre &&
+                  nuevo.precio_venta !== undefined &&
+                  nuevo.stock_actual !== undefined
+                ) {
+                  siguiente.push({
+                    id: nuevo.id,
+                    sku: nuevo.sku ?? null,
+                    nombre: nuevo.nombre,
+                    precio_venta: Number(nuevo.precio_venta),
+                    stock_actual: Number(nuevo.stock_actual),
+                    imagen_url: nuevo.imagen_url ?? null,
+                  });
+                }
+              }
+            }
+
+            try {
+              sessionStorage.setItem(
+                PRODS_CACHE_KEY,
+                JSON.stringify(siguiente),
+              );
+            } catch {}
+            guardarDatoLocal(PRODS_CACHE_KEY, siguiente);
+            ajustarCarritoConStock(siguiente);
+            return siguiente;
+          });
+        },
+      )
+      .subscribe();
+
     return () => {
       window.removeEventListener("pos:sync-offline", onOnline);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      supabase.removeChannel(canalStock);
     };
   }, []);
 
@@ -192,26 +319,82 @@ export default function PosView() {
   }
 
   const agregarAlCarrito = (prod: ProductoVenta) => {
+    const stockDisp = Number(prod.stock_actual);
+    if (stockDisp <= 0) {
+      toast.warning(`"${prod.nombre}" está sin stock disponible.`);
+      return;
+    }
+
+    const enCarritoActual =
+      cart.find((item) => item.id === prod.id)?.cantidad ?? 0;
+    if (enCarritoActual >= stockDisp) {
+      toast.info(
+        `Solo hay ${stockDisp} unidad(es) disponibles de "${prod.nombre}".`,
+      );
+      return;
+    }
+
     setCart((prev) => {
       const existe = prev.find((item) => item.id === prod.id);
       if (existe) {
         return prev.map((item) =>
-          item.id === prod.id ? { ...item, cantidad: item.cantidad + 1 } : item,
+          item.id === prod.id
+            ? {
+                ...item,
+                stock_actual: stockDisp,
+                cantidad: Math.min(item.cantidad + 1, stockDisp),
+              }
+            : item,
         );
       }
-      return [...prev, { ...prod, cantidad: 1 }];
+      return [...prev, { ...prod, stock_actual: stockDisp, cantidad: 1 }];
     });
   };
 
   const cambiarCantidad = (id: string, delta: number) => {
+    const prodActual = productos.find((p) => p.id === id);
+
     setCart((prev) =>
       prev
-        .map((item) =>
-          item.id === id ? { ...item, cantidad: item.cantidad + delta } : item,
-        )
+        .map((item) => {
+          if (item.id !== id) return item;
+          const limiteStock = prodActual
+            ? Number(prodActual.stock_actual)
+            : Number(item.stock_actual);
+
+          if (delta > 0 && item.cantidad >= limiteStock) {
+            toast.info(
+              `Stock máximo alcanzado (${limiteStock}) para "${item.nombre}".`,
+            );
+            return { ...item, stock_actual: limiteStock };
+          }
+
+          return {
+            ...item,
+            stock_actual: limiteStock,
+            cantidad: Math.min(item.cantidad + delta, limiteStock),
+          };
+        })
         .filter((item) => item.cantidad > 0),
     );
   };
+
+  async function vaciarTicket() {
+    if (cart.length === 0) return;
+    const res = await Swal.fire({
+      title: "¿Vaciar ticket actual?",
+      text: "Se quitarán todos los productos agregados.",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Sí, vaciar",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#2f4364",
+    });
+    if (res.isConfirmed) {
+      setCart([]);
+      toast.success("Ticket vaciado.");
+    }
+  }
 
   const total = cart.reduce(
     (acc, item) => acc + Number(item.precio_venta) * item.cantidad,
@@ -220,11 +403,43 @@ export default function PosView() {
   const totalItems = cart.reduce((acc, item) => acc + item.cantidad, 0);
 
   const finalizarVenta = async () => {
-    if (!sesion?.id)
-      return alert("Debes abrir caja antes de registrar ventas.");
+    if (!sesion?.id) {
+      toast.warning("Debes abrir caja antes de registrar ventas.");
+      return;
+    }
     if (cart.length === 0 || procesando) return;
-    setProcesando(true);
 
+    // Validar stock antes de confirmar
+    for (const item of cart) {
+      const prodRef = productos.find((p) => p.id === item.id);
+      const disp = prodRef
+        ? Number(prodRef.stock_actual)
+        : Number(item.stock_actual);
+      if (disp <= 0 || item.cantidad > disp) {
+        toast.error(
+          `Stock insuficiente para "${item.nombre}". Disponible: ${Math.max(0, disp)}.`,
+        );
+        return;
+      }
+    }
+
+    const etiquetaMetodo =
+      METODOS_PAGO.find((m) => m.id === metodoPago)?.label.toUpperCase() ??
+      metodoPago.replace("_", "/").toUpperCase();
+
+    const confirmacion = await Swal.fire({
+      title: "¿Confirmar cobro?",
+      html: `<p style="font-size:14px;color:#334155">Método: <b>${etiquetaMetodo}</b> · ${totalItems} ítem(s)</p><p style="font-size:22px;font-weight:700;color:#1c273a;margin-top:6px">S/ ${total.toFixed(2)}</p>`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Cobrar",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#2f4364",
+    });
+
+    if (!confirmacion.isConfirmed) return;
+
+    setProcesando(true);
     const usuarioActual = getUsuarioActual();
 
     const detallesPayload = cart.map((item) => ({
@@ -243,7 +458,7 @@ export default function PosView() {
         if (!vendido) return p;
         return {
           ...p,
-          stock_actual: Math.max(0, p.stock_actual - vendido.cantidad),
+          stock_actual: Math.max(0, Number(p.stock_actual) - vendido.cantidad),
         };
       });
 
@@ -291,12 +506,13 @@ export default function PosView() {
 
       setCart([]);
       await sincronizarPos();
-      alert("Venta registrada con éxito");
+      toast.success(`Venta registrada por S/ ${total.toFixed(2)}`);
     } catch {
       await encolarOperacionOffline({
         tipo: "INSERT_VENTA",
         payload: {
           sesion_caja_id: sesion.id,
+          usuario_id: usuarioActual?.id ?? null,
           total,
           metodo_pago: metodoPago,
           detalles: detallesPayload,
@@ -310,7 +526,7 @@ export default function PosView() {
 
       setModoOffline(true);
       setCart([]);
-      alert(
+      toast.warning(
         "Sin conexión: venta guardada localmente y pendiente de sincronizar.",
       );
     } finally {
@@ -435,14 +651,26 @@ export default function PosView() {
 
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-3.5 min-w-0">
             {filtrados.map((prod) => {
-              const enCarrito = cart.find((c) => c.id === prod.id)?.cantidad;
+              const sinStock = Number(prod.stock_actual) <= 0;
+              const enCarrito =
+                cart.find((c) => c.id === prod.id)?.cantidad ?? 0;
+              const stockRestante = Math.max(
+                0,
+                Number(prod.stock_actual) - enCarrito,
+              );
+
               return (
                 <button
                   key={prod.id}
+                  disabled={sinStock}
                   onClick={() => agregarAlCarrito(prod)}
-                  className="payno-card rounded-[24px] p-2 text-left flex flex-col justify-between gap-2.5 active:scale-[0.97] transition relative min-w-0 overflow-hidden"
+                  className={`payno-card rounded-[24px] p-2 text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
+                    sinStock
+                      ? "opacity-55 cursor-not-allowed"
+                      : "active:scale-[0.97]"
+                  }`}
                 >
-                  {enCarrito && (
+                  {enCarrito > 0 && (
                     <span className="payno-btn-primary absolute top-2 right-2 w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center z-10">
                       {enCarrito}
                     </span>
@@ -488,12 +716,14 @@ export default function PosView() {
                       </span>
                       <span
                         className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                          prod.stock_actual <= 5
-                            ? "bg-red-100/90 text-red-700"
-                            : "bg-slate-100 text-slate-500"
+                          sinStock
+                            ? "bg-red-100 text-red-700"
+                            : stockRestante <= 5
+                              ? "bg-amber-100/90 text-amber-700"
+                              : "bg-slate-100 text-slate-500"
                         }`}
                       >
-                        {prod.stock_actual}
+                        {sinStock ? "Agotado" : stockRestante}
                       </span>
                     </div>
                   </div>
@@ -529,7 +759,7 @@ export default function PosView() {
             </div>
             {cart.length > 0 && (
               <button
-                onClick={() => setCart([])}
+                onClick={vaciarTicket}
                 className="p-2 rounded-full text-slate-400 hover:text-red-500 hover:bg-red-50 transition"
                 title="Vaciar ticket"
               >
@@ -580,42 +810,46 @@ export default function PosView() {
             )}
           </div>
 
-          {/* Método de pago en pills */}
-          <div className="space-y-3 pt-2 border-t border-slate-200/60">
-            <div className="grid grid-cols-3 gap-1.5 bg-slate-200/50 p-1 rounded-full">
-              {(["efectivo", "yape_plin", "tarjeta"] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setMetodoPago(m)}
-                  className={`py-2 text-[11px] font-semibold rounded-full capitalize transition ${
-                    metodoPago === m
-                      ? "bg-white text-[#1c273a] shadow-sm"
-                      : "text-slate-500 hover:text-slate-700"
-                  }`}
-                >
-                  {m.replace("_", "/")}
-                </button>
-              ))}
-            </div>
+          {/* Método de pago en pills (solo visible con productos en el ticket) */}
+          {cart.length > 0 && (
+            <div className="space-y-3 pt-2 border-t border-slate-200/60">
+              <div className="grid grid-cols-7 sm:grid-cols-7 gap-1.5 bg-slate-200/50 p-1.5 rounded-2xl">
+                {METODOS_PAGO.map((m) => (
+                  <button
+                    type="button"
+                    key={m.id}
+                    title={m.label}
+                    onClick={() => setMetodoPago(m.id)}
+                    className={`py-2 px-2 text-[11px] font-semibold rounded-full transition truncate ${
+                      metodoPago === m.id
+                        ? "bg-white text-[#1c273a] shadow-sm"
+                        : "text-slate-500 hover:text-slate-700"
+                    }`}
+                  >
+                    {abreviaturaMetodo(m.label)}
+                  </button>
+                ))}
+              </div>
 
-            <div className="flex justify-between items-baseline px-1 pt-1">
-              <span className="text-xs font-medium text-slate-500">
-                Total a cobrar
-              </span>
-              <span className="text-3xl font-light tracking-tight text-[#1c273a]">
-                S/ {total.toFixed(2)}
-              </span>
-            </div>
+              <div className="flex justify-between items-baseline px-1 pt-1">
+                <span className="text-xs font-medium text-slate-500">
+                  Total a cobrar
+                </span>
+                <span className="text-3xl font-light tracking-tight text-[#1c273a]">
+                  S/ {total.toFixed(2)}
+                </span>
+              </div>
 
-            <button
-              disabled={cart.length === 0 || procesando || !sesion?.id}
-              onClick={finalizarVenta}
-              className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
-            >
-              <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
-              {procesando ? "Procesando..." : "Cobrar Venta"}
-            </button>
-          </div>
+              <button
+                disabled={cart.length === 0 || procesando || !sesion?.id}
+                onClick={finalizarVenta}
+                className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
+              >
+                <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+                {procesando ? "Procesando..." : "Cobrar Venta"}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

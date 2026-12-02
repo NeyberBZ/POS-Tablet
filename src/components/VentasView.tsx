@@ -4,14 +4,24 @@ import { cerrarSesion, getUsuarioActual } from "../lib/auth";
 import { guardarDatoLocal, leerDatoLocal } from "../lib/offlineDb";
 import { sincronizarColaOffline } from "../lib/syncOffline";
 import {
-  Receipt,
+  ReceiptText,
   LogOut,
   WifiOff,
   Banknote,
   Smartphone,
   CreditCard,
   User,
+  ChevronDown,
+  ChevronUp,
+  Calendar,
 } from "lucide-react";
+
+interface DetalleVenta {
+  id: string;
+  cantidad: number;
+  precio_unitario: number;
+  productos: { nombre: string } | null;
+}
 
 interface VentaRegistro {
   id: string;
@@ -21,12 +31,25 @@ interface VentaRegistro {
   total: number;
   metodo_pago: "efectivo" | "tarjeta" | "yape_plin" | string;
   created_at: string;
+  detalle_ventas?: DetalleVenta[];
+}
+
+type FiltroVentas = "turno" | "todas";
+
+function formatearFechaGrupo(isoDate: string): string {
+  const fecha = new Date(isoDate);
+  const dia = String(fecha.getDate()).padStart(2, "0");
+  const mes = String(fecha.getMonth() + 1).padStart(2, "0");
+  const anio = fecha.getFullYear();
+  return `${dia}-${mes}-${anio}`;
 }
 
 export default function VentasView() {
   const usuario = getUsuarioActual();
   const esAdmin = usuario?.rol === "admin";
-  const cacheKey = `ventas_pos_${usuario?.rol || "invitado"}_${usuario?.id || "anon"}`;
+
+  const [filtro, setFiltro] = useState<FiltroVentas>("turno");
+  const cacheKey = `ventas_pos_${usuario?.rol || "invitado"}_${usuario?.id || "anon"}_${filtro}`;
 
   const [ventas, setVentas] = useState<VentaRegistro[]>(() => {
     try {
@@ -37,7 +60,8 @@ export default function VentasView() {
     }
   });
 
-  const [cargando, setCargando] = useState(true);
+  const [cargando, setCargando] = useState<boolean>(true);
+  const [expandida, setExpandida] = useState<string | null>(null);
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
@@ -48,11 +72,25 @@ export default function VentasView() {
     return lista.filter((v) => v.usuario_id === usuario.id);
   }
 
-  async function cargarVentas() {
+  async function cargarVentas(filtroActual: FiltroVentas) {
     if (!usuario?.id) {
       setVentas([]);
       setCargando(false);
       return;
+    }
+
+    const keyActual = `ventas_pos_${usuario.rol}_${usuario.id}_${filtroActual}`;
+
+    try {
+      const cached = sessionStorage.getItem(keyActual);
+      if (cached) {
+        setVentas(filtrarPorPermisos(JSON.parse(cached)));
+        setCargando(false);
+      } else {
+        setCargando(true);
+      }
+    } catch {
+      setCargando(true);
     }
 
     const online = typeof navigator === "undefined" ? true : navigator.onLine;
@@ -66,6 +104,7 @@ export default function VentasView() {
       const { data, error } = await supabase.rpc("obtener_ventas_pos", {
         p_usuario_id: usuario.id,
         p_rol: usuario.rol,
+        p_filtro: filtroActual,
       });
 
       if (error || !Array.isArray(data)) throw error || new Error("RPC_ERR");
@@ -73,13 +112,13 @@ export default function VentasView() {
       const permitidas = filtrarPorPermisos(data as VentaRegistro[]);
       setVentas(permitidas);
       try {
-        sessionStorage.setItem(cacheKey, JSON.stringify(permitidas));
+        sessionStorage.setItem(keyActual, JSON.stringify(permitidas));
       } catch {}
-      await guardarDatoLocal(cacheKey, permitidas);
+      await guardarDatoLocal(keyActual, permitidas);
       setModoOffline(false);
     } catch {
       setModoOffline(true);
-      const localDb = await leerDatoLocal<VentaRegistro[]>(cacheKey);
+      const localDb = await leerDatoLocal<VentaRegistro[]>(keyActual);
       if (Array.isArray(localDb)) {
         setVentas(filtrarPorPermisos(localDb));
       }
@@ -89,9 +128,9 @@ export default function VentasView() {
   }
 
   useEffect(() => {
-    cargarVentas();
+    cargarVentas(filtro);
 
-    const onOnline = () => cargarVentas();
+    const onOnline = () => cargarVentas(filtro);
     const onOffline = () => setModoOffline(true);
 
     window.addEventListener("pos:sync-offline", onOnline);
@@ -103,27 +142,135 @@ export default function VentasView() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [usuario?.id, usuario?.rol, esAdmin, cacheKey]);
+  }, [filtro, usuario?.id, usuario?.rol, esAdmin]);
 
-  const totalVendido = ventas.reduce((acc, v) => acc + Number(v.total), 0);
+  const totalGeneral = ventas.reduce((acc, v) => acc + Number(v.total), 0);
 
-  function iconoMetodo(metodo: string) {
-    if (metodo === "yape_plin") {
-      return <Smartphone className="w-4 h-4" strokeWidth={1.5} />;
+  const iconoPago = (metodo: string) => {
+    if (metodo === "efectivo") {
+      return (
+        <Banknote className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+      );
     }
     if (metodo === "tarjeta") {
-      return <CreditCard className="w-4 h-4" strokeWidth={1.5} />;
+      return (
+        <CreditCard className="w-3.5 h-3.5 text-[#2f4364]" strokeWidth={1.5} />
+      );
     }
-    return <Banknote className="w-4 h-4" strokeWidth={1.5} />;
-  }
+    return (
+      <Smartphone className="w-3.5 h-3.5 text-purple-600" strokeWidth={1.5} />
+    );
+  };
+
+  // Agrupación por día para la pestaña "Últimas 50"
+  const gruposPorFecha = ventas.reduce<
+    { fechaLabel: string; items: VentaRegistro[] }[]
+  >((grupos, venta) => {
+    const fechaLabel = formatearFechaGrupo(venta.created_at);
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && ultimo.fechaLabel === fechaLabel) {
+      ultimo.items.push(venta);
+    } else {
+      grupos.push({ fechaLabel, items: [venta] });
+    }
+    return grupos;
+  }, []);
+
+  const renderFilaVenta = (v: VentaRegistro, numeroCorrelativo?: string) => {
+    const abierta = expandida === v.id;
+    const fecha = new Date(v.created_at);
+    const detalles = Array.isArray(v.detalle_ventas) ? v.detalle_ventas : [];
+
+    return (
+      <div key={v.id}>
+        <button
+          onClick={() => setExpandida(abierta ? null : v.id)}
+          className="w-full p-4 flex items-center justify-between text-left hover:bg-white/40 active:bg-white/60 transition gap-3"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-white/90 border border-slate-200/60 flex items-center justify-center text-[#2f4364] shrink-0">
+              <ReceiptText className="w-4 h-4" strokeWidth={1.5} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                {numeroCorrelativo && (
+                  <span className="text-xs font-bold text-[#2f4364]">
+                    {numeroCorrelativo}
+                  </span>
+                )}
+                <span className="font-semibold text-sm text-[#1c273a]">
+                  +S/ {Number(v.total).toFixed(2)}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-slate-200/60 text-[11px] font-medium capitalize text-slate-600">
+                  {iconoPago(v.metodo_pago)}
+                  {v.metodo_pago.replace("_", "/")}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 mt-0.5">
+                <span>
+                  {fecha.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <span>· {detalles.length} ítem(s)</span>
+                {esAdmin && v.cajero_nombre && (
+                  <span className="inline-flex items-center gap-1 text-[#2f4364] font-medium">
+                    · <User className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                    {v.cajero_nombre}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {abierta ? (
+            <ChevronUp
+              className="w-4 h-4 text-slate-400 shrink-0"
+              strokeWidth={1.5}
+            />
+          ) : (
+            <ChevronDown
+              className="w-4 h-4 text-slate-400 shrink-0"
+              strokeWidth={1.5}
+            />
+          )}
+        </button>
+
+        {abierta && (
+          <div className="px-5 pb-4 pt-2.5 bg-white/50 border-t border-slate-200/40 space-y-2">
+            {detalles.length === 0 ? (
+              <p className="text-xs text-slate-400">Sin detalle disponible.</p>
+            ) : (
+              detalles.map((d) => (
+                <div
+                  key={d.id}
+                  className="flex justify-between text-xs text-slate-600"
+                >
+                  <span>
+                    <strong className="text-[#1c273a]">{d.cantidad}x</strong>{" "}
+                    {d.productos?.nombre || "Producto eliminado"}
+                  </span>
+                  <span className="font-semibold text-[#1c273a]">
+                    S/ {(d.cantidad * Number(d.precio_unitario)).toFixed(2)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
       {/* Header estilo Payno */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <p className="text-xs text-slate-500">
-            {esAdmin ? "Todas las operaciones" : "Mis ventas registradas"}
+            {esAdmin ? "Historial general" : "Mis ventas registradas"}
           </p>
           <h1 className="text-xl font-bold text-[#1c273a]">
             {esAdmin ? "Listado de Ventas" : "Mis Ventas"}
@@ -138,9 +285,34 @@ export default function VentasView() {
             </span>
           )}
 
-          <span className="payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#2f4364]">
-            {ventas.length} venta(s)
-          </span>
+          <div className="flex bg-slate-200/60 p-1 rounded-full text-xs font-semibold">
+            <button
+              onClick={() => {
+                setExpandida(null);
+                setFiltro("turno");
+              }}
+              className={`px-3.5 py-1.5 rounded-full transition ${
+                filtro === "turno"
+                  ? "bg-white shadow-sm text-[#1c273a]"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              Turno Actual
+            </button>
+            <button
+              onClick={() => {
+                setExpandida(null);
+                setFiltro("todas");
+              }}
+              className={`px-3.5 py-1.5 rounded-full transition ${
+                filtro === "todas"
+                  ? "bg-white shadow-sm text-[#1c273a]"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              Últimas 50
+            </button>
+          </div>
 
           <button
             onClick={cerrarSesion}
@@ -156,68 +328,63 @@ export default function VentasView() {
       <div className="payno-card rounded-[28px] p-5 flex items-center justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            {esAdmin ? "Total general de ventas" : "Total de tus ventas"}
+            Total {filtro === "turno" ? "del turno" : "mostrado"}
           </p>
           <p className="text-3xl font-light tracking-tight text-[#1c273a] mt-1">
-            S/ {totalVendido.toFixed(2)}
+            S/ {totalGeneral.toFixed(2)}
           </p>
         </div>
-        <div className="w-11 h-11 rounded-full bg-[#2f4364]/10 text-[#2f4364] flex items-center justify-center">
-          <Receipt className="w-5 h-5" strokeWidth={1.5} />
-        </div>
+        <span className="px-3.5 py-1.5 rounded-full bg-white/80 border border-slate-200/70 text-xs font-semibold text-[#2f4364]">
+          {ventas.length} ticket(s)
+        </span>
       </div>
 
-      {/* Listado de Ventas */}
-      <div className="payno-card rounded-[26px] divide-y divide-slate-200/50 overflow-hidden">
-        {ventas.map((v) => (
-          <div
-            key={v.id}
-            className="p-4 flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-10 h-10 rounded-full bg-white/90 border border-slate-200/60 text-[#2f4364] flex items-center justify-center shrink-0">
-                {iconoMetodo(v.metodo_pago)}
+      {/* Listado */}
+      {cargando ? (
+        <div className="payno-card rounded-3xl p-8 text-center text-slate-400 text-sm">
+          Cargando ventas...
+        </div>
+      ) : ventas.length === 0 ? (
+        <div className="payno-card rounded-3xl p-8 text-center text-slate-400 text-sm">
+          {esAdmin
+            ? "No hay ventas registradas en este filtro."
+            : "Aún no tienes ventas registradas en este filtro."}
+        </div>
+      ) : filtro === "turno" ? (
+        <div className="payno-card rounded-[26px] divide-y divide-slate-200/50 overflow-hidden">
+          {ventas.map((v, idx) =>
+            renderFilaVenta(
+              v,
+              `Venta ${String(ventas.length - idx).padStart(4, "0")}`,
+            ),
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {gruposPorFecha.map((grupo) => (
+            <div key={grupo.fechaLabel} className="space-y-2">
+              <div className="flex items-center justify-between px-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2f4364]">
+                  <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  {grupo.fechaLabel}
+                </span>
+                <span className="text-[11px] font-medium text-slate-400">
+                  {grupo.items.length} venta(s)
+                </span>
               </div>
-              <div className="min-w-0">
-                <p className="font-semibold text-sm text-[#1c273a] capitalize">
-                  {v.metodo_pago.replace("_", "/")}
-                </p>
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <span>
-                    {new Date(v.created_at).toLocaleDateString([], {
-                      day: "2-digit",
-                      month: "short",
-                    })}{" "}
-                    ·{" "}
-                    {new Date(v.created_at).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                  {esAdmin && v.cajero_nombre && (
-                    <span className="inline-flex items-center gap-1 text-[#2f4364] font-medium truncate">
-                      · <User className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-                      {v.cajero_nombre}
-                    </span>
-                  )}
-                </div>
+
+              <div className="payno-card rounded-[26px] divide-y divide-slate-200/50 overflow-hidden">
+                {grupo.items.map((v, idx) =>
+                  renderFilaVenta(
+                    v,
+                    `Venta ${String(idx + 1).padStart(4, "0")}`,
+                  ),
+                )}
               </div>
             </div>
-
-            <span className="font-bold text-sm text-[#1c273a] shrink-0">
-              +S/ {Number(v.total).toFixed(2)}
-            </span>
-          </div>
-        ))}
-
-        {!cargando && ventas.length === 0 && (
-          <p className="p-8 text-center text-slate-400 text-sm">
-            {esAdmin
-              ? "No hay ventas registradas."
-              : "Aún no tienes ventas registradas."}
-          </p>
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

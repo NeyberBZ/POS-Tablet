@@ -21,6 +21,8 @@
     "lucide-react": "^1.79.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sonner": "^2.0.8",
+    "sweetalert2": "^11.26.26",
     "tailwindcss": "^4.3.5"
   }
 }
