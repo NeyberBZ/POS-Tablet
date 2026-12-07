@@ -34,6 +34,7 @@ export type AccionOffline =
         sesion_caja_id: string;
         total: number;
         metodo_pago: "efectivo" | "tarjeta" | "yape_plin";
+        descuento?: number;
         detalles: Array<{
           producto_id: string;
           nombre: string;
@@ -41,6 +42,29 @@ export type AccionOffline =
           precio_unitario: number;
         }>;
         created_at: string;
+      };
+      creadoEn: string;
+    }
+  | {
+      id?: number;
+      tipo: "UPDATE_PRODUCTO";
+      payload: {
+        id: string;
+        sku: string | null;
+        nombre: string;
+        categoria: string;
+        precio_venta: number;
+        costo: number;
+        stock_minimo: number;
+        imagen_url: string | null;
+      };
+      creadoEn: string;
+    }
+  | {
+      id?: number;
+      tipo: "DELETE_PRODUCTO";
+      payload: {
+        id: string;
       };
       creadoEn: string;
     };

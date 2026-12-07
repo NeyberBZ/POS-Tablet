@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { getUsuarioActual } from "./auth";
 import {
   eliminarDeColaOffline,
   obtenerColaOffline,
@@ -6,6 +7,31 @@ import {
 } from "./offlineDb";
 
 let sincronizando = false;
+
+function resolverUsuarioId(payloadUsuarioId?: string | null): string | null {
+  if (payloadUsuarioId && String(payloadUsuarioId).trim().length > 0) {
+    return String(payloadUsuarioId).trim();
+  }
+
+  const actual = getUsuarioActual();
+  if (actual?.id && String(actual.id).trim().length > 0) {
+    return String(actual.id).trim();
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("pos_usuario_activo");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.id && String(parsed.id).trim().length > 0) {
+          return String(parsed.id).trim();
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
 
 async function ejecutarOperacion(op: AccionOffline): Promise<void> {
   if (op.tipo === "INSERT_GASTO") {
@@ -31,10 +57,14 @@ async function ejecutarOperacion(op: AccionOffline): Promise<void> {
   }
 
   if (op.tipo === "INSERT_VENTA") {
+    const usuarioId = resolverUsuarioId(op.payload.usuario_id);
+
     const { data: venta, error: errVenta } = await supabase
       .from("ventas")
       .insert({
         sesion_caja_id: op.payload.sesion_caja_id,
+        usuario_id: usuarioId,
+        descuento: Number(op.payload.descuento) || 0,
         total: op.payload.total,
         metodo_pago: op.payload.metodo_pago,
       })
@@ -50,7 +80,7 @@ async function ejecutarOperacion(op: AccionOffline): Promise<void> {
       precio_unitario: d.precio_unitario,
     }));
 
-    await Promise.all([
+    const resultados = await Promise.all([
       supabase.from("detalle_ventas").insert(detalles),
       ...op.payload.detalles.map((d) =>
         supabase.rpc("descontar_stock", {
@@ -59,6 +89,35 @@ async function ejecutarOperacion(op: AccionOffline): Promise<void> {
         }),
       ),
     ]);
+
+    const errorSecundario = resultados.find((r) => r.error)?.error;
+    if (errorSecundario) throw errorSecundario;
+  }
+
+  if (op.tipo === "UPDATE_PRODUCTO") {
+    const { error } = await supabase
+      .from("productos")
+      .update({
+        sku: op.payload.sku,
+        nombre: op.payload.nombre,
+        categoria: op.payload.categoria,
+        precio_venta: op.payload.precio_venta,
+        costo: op.payload.costo,
+        stock_minimo: op.payload.stock_minimo,
+        imagen_url: op.payload.imagen_url,
+      })
+      .eq("id", op.payload.id);
+    if (error) throw error;
+    return;
+  }
+
+  if (op.tipo === "DELETE_PRODUCTO") {
+    const { error } = await supabase
+      .from("productos")
+      .update({ activo: false })
+      .eq("id", op.payload.id);
+    if (error) throw error;
+    return;
   }
 }
 
@@ -91,6 +150,15 @@ export async function sincronizarColaOffline(): Promise<number> {
       sessionStorage.removeItem("gastos_turno_cache");
       sessionStorage.removeItem("ventas_cache_turno");
       sessionStorage.removeItem("ventas_cache_todas");
+
+      try {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const clave = sessionStorage.key(i);
+          if (clave && clave.startsWith("ventas_pos_")) {
+            sessionStorage.removeItem(clave);
+          }
+        }
+      } catch {}
     }
   } finally {
     sincronizando = false;

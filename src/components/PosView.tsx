@@ -8,6 +8,12 @@ import {
   encolarOperacionOffline,
 } from "../lib/offlineDb";
 import { sincronizarColaOffline } from "../lib/syncOffline";
+import {
+  METODOS_PAGO,
+  IconoMetodoPago,
+  obtenerEtiquetaMetodo,
+  type MetodoPago,
+} from "../lib/metodosPago";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import {
@@ -22,7 +28,10 @@ import {
   LogOut,
   WifiOff,
   Receipt,
+  X,
 } from "lucide-react";
+
+export type { MetodoPago };
 
 export interface ProductoVenta {
   id: string;
@@ -37,27 +46,29 @@ interface CartItem extends ProductoVenta {
   cantidad: number;
 }
 
-export type MetodoPago =
-  | "efectivo"
-  | "yape"
-  | "plin"
-  | "tarjeta"
-  | "dale"
-  | "sip"
-  | "otros";
-
-const METODOS_PAGO: { id: MetodoPago; label: string }[] = [
-  { id: "efectivo", label: "Efectivo" },
-  { id: "yape", label: "Yape" },
-  { id: "plin", label: "Plin" },
-  { id: "tarjeta", label: "Tarjeta" },
-  { id: "dale", label: "Dale" },
-  { id: "sip", label: "SIP" },
-  { id: "otros", label: "Otros" },
-];
-
 const PRODS_CACHE_KEY = "pos_productos_cache";
 const TOP_IDS_CACHE_KEY = "pos_top_vendidos_ids";
+
+function resolverVendedorId(): string | null {
+  const actual = getUsuarioActual();
+  if (actual?.id && String(actual.id).trim().length > 0) {
+    return String(actual.id).trim();
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("pos_usuario_activo");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.id && String(parsed.id).trim().length > 0) {
+          return String(parsed.id).trim();
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
 
 function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
   const q = termino.trim().toLowerCase();
@@ -68,14 +79,6 @@ function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
   const porSku = skuTexto.length > 0 && skuTexto.includes(q);
 
   return porNombre || porSku;
-}
-
-function abreviaturaMetodo(label: string): string {
-  const palabras = label.trim().split(/\s+/).filter(Boolean);
-  if (palabras.length >= 2) {
-    return (palabras[0][0] + palabras[1][0]).toUpperCase();
-  }
-  return (palabras[0]?.slice(0, 2) ?? "").toUpperCase();
 }
 
 export async function consultarProductosOffline(
@@ -120,6 +123,9 @@ export default function PosView() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [metodoPago, setMetodoPago] = useState<MetodoPago>("efectivo");
+  const [modalPagoAbierto, setModalPagoAbierto] = useState(false);
+  const [aplicarDescuento, setAplicarDescuento] = useState(false);
+  const [montoDescuentoInput, setMontoDescuentoInput] = useState("");
   const [procesando, setProcesando] = useState(false);
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
@@ -129,6 +135,11 @@ export default function PosView() {
   const [cargandoCaja, setCargandoCaja] = useState<boolean>(
     () => !getCajaCache(),
   );
+
+  const resetearDescuento = () => {
+    setAplicarDescuento(false);
+    setMontoDescuentoInput("");
+  };
 
   async function persistirProductos(lista: ProductoVenta[]) {
     setProductos(lista);
@@ -146,7 +157,6 @@ export default function PosView() {
     await guardarDatoLocal(TOP_IDS_CACHE_KEY, ids);
   }
 
-  // Sincroniza stock en carrito si otro cajero redujo el stock disponible
   function ajustarCarritoConStock(listaActualizada: ProductoVenta[]) {
     const mapaStock = new Map(
       listaActualizada.map((p) => [p.id, Number(p.stock_actual)]),
@@ -227,7 +237,6 @@ export default function PosView() {
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
 
-    // Suscripción Realtime a cambios de stock en productos
     const canalStock = supabase
       .channel("pos-stock-realtime")
       .on(
@@ -392,24 +401,31 @@ export default function PosView() {
     });
     if (res.isConfirmed) {
       setCart([]);
+      setModalPagoAbierto(false);
+      resetearDescuento();
       toast.success("Ticket vaciado.");
     }
   }
 
-  const total = cart.reduce(
+  const subtotal = cart.reduce(
     (acc, item) => acc + Number(item.precio_venta) * item.cantidad,
     0,
   );
   const totalItems = cart.reduce((acc, item) => acc + item.cantidad, 0);
 
-  const finalizarVenta = async () => {
+  const descuentoSolicitado = aplicarDescuento
+    ? Math.max(0, parseFloat(montoDescuentoInput) || 0)
+    : 0;
+  const descuentoAplicado = Math.min(subtotal, descuentoSolicitado);
+  const totalFinal = Math.max(0, subtotal - descuentoAplicado);
+
+  const abrirModalPago = () => {
     if (!sesion?.id) {
       toast.warning("Debes abrir caja antes de registrar ventas.");
       return;
     }
     if (cart.length === 0 || procesando) return;
 
-    // Validar stock antes de confirmar
     for (const item of cart) {
       const prodRef = productos.find((p) => p.id === item.id);
       const disp = prodRef
@@ -423,24 +439,40 @@ export default function PosView() {
       }
     }
 
-    const etiquetaMetodo =
-      METODOS_PAGO.find((m) => m.id === metodoPago)?.label.toUpperCase() ??
-      metodoPago.replace("_", "/").toUpperCase();
+    resetearDescuento();
+    setModalPagoAbierto(true);
+  };
 
-    const confirmacion = await Swal.fire({
-      title: "¿Confirmar cobro?",
-      html: `<p style="font-size:14px;color:#334155">Método: <b>${etiquetaMetodo}</b> · ${totalItems} ítem(s)</p><p style="font-size:22px;font-weight:700;color:#1c273a;margin-top:6px">S/ ${total.toFixed(2)}</p>`,
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonText: "Cobrar",
-      cancelButtonText: "Cancelar",
-      confirmButtonColor: "#2f4364",
-    });
+  const finalizarVenta = async () => {
+    if (!sesion?.id) {
+      toast.warning("Debes abrir caja antes de registrar ventas.");
+      return;
+    }
+    if (cart.length === 0 || procesando) return;
 
-    if (!confirmacion.isConfirmed) return;
+    for (const item of cart) {
+      const prodRef = productos.find((p) => p.id === item.id);
+      const disp = prodRef
+        ? Number(prodRef.stock_actual)
+        : Number(item.stock_actual);
+      if (disp <= 0 || item.cantidad > disp) {
+        toast.error(
+          `Stock insuficiente para "${item.nombre}". Disponible: ${Math.max(0, disp)}.`,
+        );
+        return;
+      }
+    }
+
+    const etiquetaMetodo = obtenerEtiquetaMetodo(metodoPago).toUpperCase();
 
     setProcesando(true);
-    const usuarioActual = getUsuarioActual();
+    setModalPagoAbierto(false);
+
+    const vendedorActualId = resolverVendedorId();
+    const totalCobrado = totalFinal;
+    const descuentoCobrado = descuentoAplicado;
+    const itemsCobrados = totalItems;
+    const metodoCobrado = etiquetaMetodo;
 
     const detallesPayload = cart.map((item) => ({
       producto_id: item.id,
@@ -477,8 +509,9 @@ export default function PosView() {
         .from("ventas")
         .insert({
           sesion_caja_id: sesion.id,
-          usuario_id: usuarioActual?.id ?? null,
-          total,
+          usuario_id: vendedorActualId,
+          descuento: descuentoCobrado,
+          total: totalCobrado,
           metodo_pago: metodoPago,
         })
         .select("id")
@@ -505,15 +538,37 @@ export default function PosView() {
       sessionStorage.removeItem("stock_productos_cache");
 
       setCart([]);
+      resetearDescuento();
       await sincronizarPos();
-      toast.success(`Venta registrada por S/ ${total.toFixed(2)}`);
+
+      const textoDescuento =
+        descuentoCobrado > 0
+          ? ` (Desc. -S/ ${descuentoCobrado.toFixed(2)})`
+          : "";
+
+      toast.success(
+        `Venta agregada · ${itemsCobrados} ítem(s) · ${metodoCobrado}${textoDescuento}: S/ ${totalCobrado.toFixed(2)}`,
+      );
+
+      await Swal.fire({
+        title: "Venta agregada",
+        html: `<p style="font-size:14px;color:#334155">Método: <b>${metodoCobrado}</b> · ${itemsCobrados} ítem(s)${
+          descuentoCobrado > 0
+            ? `<br/>Descuento: <b style="color:#059669">-S/ ${descuentoCobrado.toFixed(2)}</b>`
+            : ""
+        }</p><p style="font-size:24px;font-weight:700;color:#059669;margin-top:6px">S/ ${totalCobrado.toFixed(2)}</p>`,
+        icon: "success",
+        timer: 1400,
+        showConfirmButton: false,
+      });
     } catch {
       await encolarOperacionOffline({
         tipo: "INSERT_VENTA",
         payload: {
           sesion_caja_id: sesion.id,
-          usuario_id: usuarioActual?.id ?? null,
-          total,
+          usuario_id: vendedorActualId,
+          descuento: descuentoCobrado,
+          total: totalCobrado,
           metodo_pago: metodoPago,
           detalles: detallesPayload,
           created_at: new Date().toISOString(),
@@ -526,8 +581,9 @@ export default function PosView() {
 
       setModoOffline(true);
       setCart([]);
+      resetearDescuento();
       toast.warning(
-        "Sin conexión: venta guardada localmente y pendiente de sincronizar.",
+        `Venta agregada sin conexión (S/ ${totalCobrado.toFixed(2)}) · ${itemsCobrados} ítem(s). Se sincronizará al reconectar.`,
       );
     } finally {
       setProcesando(false);
@@ -664,7 +720,7 @@ export default function PosView() {
                   key={prod.id}
                   disabled={sinStock}
                   onClick={() => agregarAlCarrito(prod)}
-                  className={`payno-card rounded-[24px] p-2 text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
+                  className={`payno-card rounded-3xl p-2 text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
                     sinStock
                       ? "opacity-55 cursor-not-allowed"
                       : "active:scale-[0.97]"
@@ -732,7 +788,7 @@ export default function PosView() {
             })}
 
             {filtrados.length === 0 && (
-              <div className="col-span-full payno-card rounded-[24px] p-8 text-center text-slate-400 text-sm">
+              <div className="col-span-full payno-card rounded-3xl p-8 text-center text-slate-400 text-sm">
                 {q
                   ? "No se encontraron productos."
                   : "No hay productos disponibles para mostrar."}
@@ -810,39 +866,22 @@ export default function PosView() {
             )}
           </div>
 
-          {/* Método de pago en pills (solo visible con productos en el ticket) */}
+          {/* Pie de ticket */}
           {cart.length > 0 && (
             <div className="space-y-3 pt-2 border-t border-slate-200/60">
-              <div className="grid grid-cols-7 sm:grid-cols-7 gap-1.5 bg-slate-200/50 p-1.5 rounded-2xl">
-                {METODOS_PAGO.map((m) => (
-                  <button
-                    type="button"
-                    key={m.id}
-                    title={m.label}
-                    onClick={() => setMetodoPago(m.id)}
-                    className={`py-2 px-2 text-[11px] font-semibold rounded-full transition truncate ${
-                      metodoPago === m.id
-                        ? "bg-white text-[#1c273a] shadow-sm"
-                        : "text-slate-500 hover:text-slate-700"
-                    }`}
-                  >
-                    {abreviaturaMetodo(m.label)}
-                  </button>
-                ))}
-              </div>
-
               <div className="flex justify-between items-baseline px-1 pt-1">
                 <span className="text-xs font-medium text-slate-500">
                   Total a cobrar
                 </span>
                 <span className="text-3xl font-light tracking-tight text-[#1c273a]">
-                  S/ {total.toFixed(2)}
+                  S/ {subtotal.toFixed(2)}
                 </span>
               </div>
 
               <button
+                type="button"
                 disabled={cart.length === 0 || procesando || !sesion?.id}
-                onClick={finalizarVenta}
+                onClick={abrirModalPago}
                 className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
               >
                 <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
@@ -852,6 +891,167 @@ export default function PosView() {
           )}
         </div>
       </div>
+
+      {/* Modal de selección de método de pago y descuento */}
+      {modalPagoAbierto && cart.length > 0 && (
+        <div
+          onClick={() => {
+            if (!procesando) {
+              setModalPagoAbierto(false);
+              resetearDescuento();
+            }
+          }}
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="payno-card w-full max-w-md rounded-[28px] p-6 space-y-5 bg-white/95 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-slate-500">
+                  {totalItems} ítem(s) en el ticket
+                </p>
+                <h3 className="text-lg font-bold text-[#1c273a]">
+                  Selecciona método de pago
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={procesando}
+                onClick={() => {
+                  setModalPagoAbierto(false);
+                  resetearDescuento();
+                }}
+                className="w-9 h-9 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition disabled:opacity-40"
+                title="Cerrar"
+              >
+                <X className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+            </div>
+
+            {/* Descuento opcional con checkbox */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
+              <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#1c273a]">
+                  <input
+                    type="checkbox"
+                    checked={aplicarDescuento}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAplicarDescuento(checked);
+                      if (!checked) setMontoDescuentoInput("");
+                    }}
+                    className="w-4 h-4 rounded accent-[#2f4364] cursor-pointer"
+                  />
+                  Aplicar descuento
+                </span>
+                {descuentoAplicado > 0 && (
+                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                    -S/ {descuentoAplicado.toFixed(2)}
+                  </span>
+                )}
+              </label>
+
+              {aplicarDescuento && (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-medium text-slate-500">
+                    Monto de descuento (S/)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max={subtotal}
+                    placeholder="0.00"
+                    value={montoDescuentoInput}
+                    onChange={(e) => setMontoDescuentoInput(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                  />
+                  {descuentoSolicitado > subtotal && (
+                    <p className="text-[11px] text-amber-700">
+                      El descuento se limitará al subtotal (S/{" "}
+                      {subtotal.toFixed(2)}).
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Resumen de subtotal, descuento y total final */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/70 p-4 space-y-1.5">
+              {descuentoAplicado > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>Subtotal</span>
+                    <span>S/ {subtotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs font-medium text-emerald-700">
+                    <span>Descuento</span>
+                    <span>-S/ {descuentoAplicado.toFixed(2)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs font-medium text-slate-500">
+                  Total a cobrar
+                </span>
+                <span className="text-2xl font-bold text-[#1c273a]">
+                  S/ {totalFinal.toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            {/* Ícono arriba y texto debajo */}
+            <div className="grid grid-cols-3 gap-2">
+              {METODOS_PAGO.map((m) => {
+                const activo = metodoPago === m.id;
+
+                return (
+                  <button
+                    type="button"
+                    key={m.id}
+                    onClick={() => setMetodoPago(m.id)}
+                    className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition ${
+                      activo
+                        ? "bg-[#2f4364] text-white border-[#2f4364] shadow-sm font-semibold"
+                        : "bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50 font-medium"
+                    }`}
+                  >
+                    <IconoMetodoPago metodo={m.id} className="w-6 h-6" />
+                    <span className="text-[11px] leading-tight truncate w-full text-center">
+                      {m.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={procesando}
+                onClick={() => {
+                  setModalPagoAbierto(false);
+                  resetearDescuento();
+                }}
+                className="flex-1 py-3 rounded-full border border-slate-200 text-slate-600 font-semibold text-sm hover:bg-slate-50 transition disabled:opacity-40"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={procesando}
+                onClick={finalizarVenta}
+                className="payno-btn-primary flex-1 py-3 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
+              >
+                <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+                {procesando ? "Cobrando..." : "Confirmar Cobro"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

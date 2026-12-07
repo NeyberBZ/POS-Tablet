@@ -18,6 +18,11 @@ export function getUsuarioActual(): UsuarioPOS | null {
   }
 }
 
+export function getVendedorIdActual(): string | null {
+  const id = getUsuarioActual()?.id;
+  return typeof id === "string" && id.trim().length > 0 ? id.trim() : null;
+}
+
 export function esCajero(): boolean {
   return getUsuarioActual()?.rol === "cajero";
 }

@@ -1,16 +1,81 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getUltimoCorreo, guardarSesion } from "../lib/auth";
-import { Lock, Mail, Delete, Check, AlertCircle } from "lucide-react";
+import { guardarDatoLocal, leerDatoLocal } from "../lib/offlineDb";
+import { Lock, Mail, Delete, Check, AlertCircle, User } from "lucide-react";
+
+interface EmpleadoLogin {
+  id: string;
+  nombre: string;
+  email: string;
+  rol?: string | null;
+}
 
 const MIN_PIN = 4;
 const MAX_PIN = 6;
+const EMPLEADOS_CACHE_KEY = "pos_empleados_login_cache";
 
 export default function LoginView() {
+  const [empleados, setEmpleados] = useState<EmpleadoLogin[]>(() => {
+    try {
+      const raw = sessionStorage.getItem(EMPLEADOS_CACHE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [cargandoEmpleados, setCargandoEmpleados] = useState(true);
+
   const [email, setEmail] = useState(() => getUltimoCorreo());
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [verificando, setVerificando] = useState(false);
+
+  useEffect(() => {
+    let cancelado = false;
+
+    async function cargarEmpleados() {
+      try {
+        const { data, error: queryError } = await supabase
+          .from("usuarios_pos")
+          .select("id, nombre, email, rol")
+          .eq("activo", true)
+          .order("nombre", { ascending: true });
+
+        if (!queryError && Array.isArray(data) && data.length > 0) {
+          if (cancelado) return;
+          setEmpleados(data);
+          try {
+            sessionStorage.setItem(EMPLEADOS_CACHE_KEY, JSON.stringify(data));
+          } catch {}
+          await guardarDatoLocal(EMPLEADOS_CACHE_KEY, data);
+          return;
+        }
+      } catch {
+        // Si falla la red, intenta leer respaldo local
+      }
+
+      const localDb = await leerDatoLocal<EmpleadoLogin[]>(EMPLEADOS_CACHE_KEY);
+      if (!cancelado && Array.isArray(localDb) && localDb.length > 0) {
+        setEmpleados(localDb);
+      }
+    }
+
+    cargarEmpleados().finally(() => {
+      if (!cancelado) setCargandoEmpleados(false);
+    });
+
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
+  const seleccionarEmpleado = (emp: EmpleadoLogin) => {
+    if (verificando) return;
+    setEmail(emp.email);
+    setPin("");
+    setError("");
+  };
 
   const agregarDigito = (digito: string) => {
     if (verificando || pin.length >= MAX_PIN) return;
@@ -27,7 +92,7 @@ export default function LoginView() {
   const iniciarSesion = async () => {
     const correoLimpio = email.trim();
     if (!correoLimpio) {
-      setError("Ingresa tu correo electrónico.");
+      setError("Selecciona un empleado o ingresa tu correo.");
       return;
     }
     if (pin.length < MIN_PIN || pin.length > MAX_PIN) {
@@ -82,7 +147,7 @@ export default function LoginView() {
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="payno-card w-full max-w-sm rounded-[32px] p-6 sm:p-7 space-y-6">
+      <div className="payno-card w-full max-w-sm rounded-4xl p-6 sm:p-7 space-y-5">
         {/* Encabezado */}
         <div className="text-center space-y-2">
           <div className="payno-btn-primary w-12 h-12 rounded-full mx-auto flex items-center justify-center">
@@ -93,12 +158,60 @@ export default function LoginView() {
               Desbloquear POS
             </h1>
             <p className="text-xs text-slate-500">
-              Ingresa tu correo y PIN de 4 a 6 dígitos
+              Elige tu usuario y marca tu PIN de 4 a 6 dígitos
             </p>
           </div>
         </div>
 
-        {/* Correo */}
+        {/* Lista de íconos de empleados con nombre */}
+        {empleados.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[11px] font-semibold text-slate-500 px-1">
+              Empleados
+            </p>
+            <div className="grid grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
+              {empleados.map((emp) => {
+                const seleccionado =
+                  email.trim().toLowerCase() === emp.email.trim().toLowerCase();
+
+                return (
+                  <button
+                    key={emp.id}
+                    type="button"
+                    disabled={verificando}
+                    onClick={() => seleccionarEmpleado(emp)}
+                    className={`p-2.5 rounded-2xl border flex flex-col items-center justify-center gap-1.5 text-center transition min-w-0 ${
+                      seleccionado
+                        ? "bg-[#2f4364] text-white border-[#2f4364] shadow-sm"
+                        : "bg-white/85 text-[#1c273a] border-white hover:bg-white"
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                        seleccionado
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-100 text-[#2f4364]"
+                      }`}
+                    >
+                      <User className="w-4 h-4" strokeWidth={1.6} />
+                    </div>
+                    <span className="text-[11px] font-semibold leading-tight truncate w-full">
+                      {emp.nombre}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {cargandoEmpleados && empleados.length === 0 && (
+          <p className="text-center text-[11px] text-slate-400">
+            Cargando empleados...
+          </p>
+        )}
+
+        {/* Correo (autocompletado al tocar un empleado o editable) */}
         <div className="relative">
           <Mail
             className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2"
@@ -146,7 +259,7 @@ export default function LoginView() {
         </div>
 
         {/* Teclado numérico tipo Android */}
-        <div className="grid grid-cols-3 gap-3.5 max-w-[260px] mx-auto pt-1">
+        <div className="grid grid-cols-3 gap-3.5 max-w-65 mx-auto pt-1">
           {teclas.map((num) => (
             <button
               key={num}

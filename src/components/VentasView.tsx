@@ -28,8 +28,18 @@ interface VentaRegistro {
   sesion_caja_id?: string | null;
   usuario_id?: string | null;
   cajero_nombre?: string | null;
+  descuento?: number | null;
   total: number;
-  metodo_pago: "efectivo" | "tarjeta" | "yape_plin" | string;
+  metodo_pago:
+    | "efectivo"
+    | "yape"
+    | "plin"
+    | "tarjeta"
+    | "dale"
+    | "sip"
+    | "otros"
+    | "yape_plin"
+    | string;
   created_at: string;
   detalle_ventas?: DetalleVenta[];
 }
@@ -144,7 +154,11 @@ export default function VentasView() {
     };
   }, [filtro, usuario?.id, usuario?.rol, esAdmin]);
 
-  const totalGeneral = ventas.reduce((acc, v) => acc + Number(v.total), 0);
+  const totalGeneral = ventas.reduce((acc, v) => acc + Number(v.total || 0), 0);
+  const totalDescuentos = ventas.reduce(
+    (acc, v) => acc + (Number(v.descuento) || 0),
+    0,
+  );
 
   const iconoPago = (metodo: string) => {
     if (metodo === "efectivo") {
@@ -162,7 +176,6 @@ export default function VentasView() {
     );
   };
 
-  // Agrupación por día para la pestaña "Últimas 50"
   const gruposPorFecha = ventas.reduce<
     { fechaLabel: string; items: VentaRegistro[] }[]
   >((grupos, venta) => {
@@ -176,10 +189,13 @@ export default function VentasView() {
     return grupos;
   }, []);
 
-  const renderFilaVenta = (v: VentaRegistro, numeroCorrelativo?: string) => {
+  const renderFilaVenta = (v: VentaRegistro) => {
     const abierta = expandida === v.id;
     const fecha = new Date(v.created_at);
     const detalles = Array.isArray(v.detalle_ventas) ? v.detalle_ventas : [];
+    const descuento = Number(v.descuento) || 0;
+    const totalVenta = Number(v.total) || 0;
+    const subtotalEstimado = totalVenta + descuento;
 
     return (
       <div key={v.id}>
@@ -193,19 +209,26 @@ export default function VentasView() {
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                {numeroCorrelativo && (
-                  <span className="text-xs font-bold text-[#2f4364]">
-                    {numeroCorrelativo}
-                  </span>
-                )}
                 <span className="font-semibold text-sm text-[#1c273a]">
-                  +S/ {Number(v.total).toFixed(2)}
+                  +S/ {totalVenta.toFixed(2)}
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-slate-200/60 text-[11px] font-medium capitalize text-slate-600">
                   {iconoPago(v.metodo_pago)}
                   {v.metodo_pago.replace("_", "/")}
                 </span>
+                {descuento > 0 && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-[11px] font-semibold text-emerald-700">
+                    Desc. -S/ {descuento.toFixed(2)}
+                  </span>
+                )}
               </div>
+
+              <p
+                className="text-[11px] font-mono text-slate-500 truncate mt-0.5"
+                title={v.id}
+              >
+                {v.id}
+              </p>
 
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 mt-0.5">
                 <span>
@@ -257,6 +280,19 @@ export default function VentasView() {
                   </span>
                 </div>
               ))
+            )}
+
+            {descuento > 0 && (
+              <div className="pt-2 mt-2 border-t border-slate-200/50 space-y-1 text-xs">
+                <div className="flex justify-between text-slate-500">
+                  <span>Subtotal</span>
+                  <span>S/ {subtotalEstimado.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-emerald-700">
+                  <span>Descuento aplicado</span>
+                  <span>-S/ {descuento.toFixed(2)}</span>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -325,7 +361,7 @@ export default function VentasView() {
       </div>
 
       {/* Tarjeta Resumen */}
-      <div className="payno-card rounded-[28px] p-5 flex items-center justify-between">
+      <div className="payno-card rounded-[28px] p-5 flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-slate-500">
             Total {filtro === "turno" ? "del turno" : "mostrado"}
@@ -333,8 +369,13 @@ export default function VentasView() {
           <p className="text-3xl font-light tracking-tight text-[#1c273a] mt-1">
             S/ {totalGeneral.toFixed(2)}
           </p>
+          {totalDescuentos > 0 && (
+            <span className="inline-block mt-2 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-[11px] font-semibold text-emerald-700">
+              Descuentos: -S/ {totalDescuentos.toFixed(2)}
+            </span>
+          )}
         </div>
-        <span className="px-3.5 py-1.5 rounded-full bg-white/80 border border-slate-200/70 text-xs font-semibold text-[#2f4364]">
+        <span className="px-3.5 py-1.5 rounded-full bg-white/80 border border-slate-200/70 text-xs font-semibold text-[#2f4364] shrink-0">
           {ventas.length} ticket(s)
         </span>
       </div>
@@ -352,12 +393,7 @@ export default function VentasView() {
         </div>
       ) : filtro === "turno" ? (
         <div className="payno-card rounded-[26px] divide-y divide-slate-200/50 overflow-hidden">
-          {ventas.map((v, idx) =>
-            renderFilaVenta(
-              v,
-              `Venta ${String(ventas.length - idx).padStart(4, "0")}`,
-            ),
-          )}
+          {ventas.map((v) => renderFilaVenta(v))}
         </div>
       ) : (
         <div className="space-y-4">
@@ -374,12 +410,7 @@ export default function VentasView() {
               </div>
 
               <div className="payno-card rounded-[26px] divide-y divide-slate-200/50 overflow-hidden">
-                {grupo.items.map((v, idx) =>
-                  renderFilaVenta(
-                    v,
-                    `Venta ${String(idx + 1).padStart(4, "0")}`,
-                  ),
-                )}
+                {grupo.items.map((v) => renderFilaVenta(v))}
               </div>
             </div>
           ))}

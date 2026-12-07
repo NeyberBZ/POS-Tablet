@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getCajaCache, setCajaCache, type SesionCaja } from "../lib/caja";
-import { cerrarSesion } from "../lib/auth";
+import { cerrarSesion, getUsuarioActual } from "../lib/auth";
 import {
   guardarDatoLocal,
   leerDatoLocal,
@@ -19,6 +19,7 @@ import {
   Boxes,
   Receipt,
   PlusCircle,
+  Users,
 } from "lucide-react";
 
 interface ResumenCaja {
@@ -44,6 +45,27 @@ const RESUMEN_INICIAL: ResumenCaja = {
   ventasOtros: 0,
   gastos: 0,
 };
+
+function resolverUsuarioId(): string | null {
+  const actual = getUsuarioActual();
+  if (actual?.id && String(actual.id).trim().length > 0) {
+    return String(actual.id).trim();
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("pos_usuario_activo");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.id && String(parsed.id).trim().length > 0) {
+          return String(parsed.id).trim();
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
 
 function normalizarMetodo(metodo?: string | null): string {
   return (metodo ?? "").trim().toLowerCase();
@@ -276,6 +298,8 @@ export default function CajaView() {
     if (!ok.isConfirmed) return;
 
     setProcesando(true);
+    const abiertaPorId = resolverUsuarioId();
+
     try {
       if (!navigator.onLine) throw new Error("OFFLINE");
 
@@ -284,8 +308,9 @@ export default function CajaView() {
         .insert({
           monto_inicial: monto,
           estado: "abierta",
+          abierta_por: abiertaPorId,
         })
-        .select("id, fecha_apertura, monto_inicial, estado")
+        .select("id, fecha_apertura, monto_inicial, estado, abierta_por")
         .single();
 
       if (error) throw error;
@@ -307,6 +332,7 @@ export default function CajaView() {
         monto_inicial: monto,
         estado: "abierta",
         fecha_apertura: new Date().toISOString(),
+        abierta_por: abiertaPorId,
       };
 
       await encolarOperacionOffline({
@@ -314,6 +340,7 @@ export default function CajaView() {
         payload: {
           monto_inicial: monto,
           fecha_apertura: sesionOffline.fecha_apertura,
+          abierta_por: abiertaPorId,
         },
       });
 
@@ -532,12 +559,13 @@ export default function CajaView() {
         <h2 className="text-sm font-semibold text-[#1c273a] px-1">
           Acciones Rápidas
         </h2>
-        <div className="grid grid-cols-4 gap-3 text-center">
+        <div className="grid grid-cols-5 gap-3 text-center">
           {[
             { label: "Vender", href: "/", icon: ShoppingCart },
             { label: "Stock", href: "/stock", icon: Boxes },
             { label: "Gasto", href: "/gastos", icon: Receipt },
             { label: "Almacén", href: "/almacen", icon: PlusCircle },
+            { label: "Usuarios", href: "/usuarios", icon: Users },
           ].map((item) => {
             const Icono = item.icon;
             return (
