@@ -3,6 +3,8 @@ import { supabase } from "../lib/supabase";
 import { cerrarSesion, getUsuarioActual } from "../lib/auth";
 import { guardarDatoLocal, leerDatoLocal } from "../lib/offlineDb";
 import { sincronizarColaOffline } from "../lib/syncOffline";
+import { toast } from "sonner";
+import Swal from "sweetalert2";
 import {
   ReceiptText,
   LogOut,
@@ -14,6 +16,7 @@ import {
   ChevronDown,
   ChevronUp,
   Calendar,
+  Trash2,
 } from "lucide-react";
 
 interface DetalleVenta {
@@ -72,6 +75,7 @@ export default function VentasView() {
 
   const [cargando, setCargando] = useState<boolean>(true);
   const [expandida, setExpandida] = useState<string | null>(null);
+  const [eliminandoId, setEliminandoId] = useState<string | null>(null);
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
@@ -154,6 +158,62 @@ export default function VentasView() {
     };
   }, [filtro, usuario?.id, usuario?.rol, esAdmin]);
 
+  async function eliminarVenta(venta: VentaRegistro, e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!esAdmin || !usuario?.id || eliminandoId) return;
+
+    const confirmacion = await Swal.fire({
+      title: "¿Eliminar esta venta?",
+      html: `<p style="font-size:13px;color:#334155">Se eliminará la venta por <b>S/ ${Number(venta.total || 0).toFixed(2)}</b> y se repondrá el stock.</p>`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#dc2626",
+    });
+
+    if (!confirmacion.isConfirmed) return;
+
+    setEliminandoId(venta.id);
+    try {
+      if (!navigator.onLine) throw new Error("OFFLINE");
+
+      const { error } = await supabase.rpc("eliminar_venta_pos", {
+        p_venta_id: venta.id,
+        p_usuario_id: usuario.id,
+        p_rol: usuario.rol,
+      });
+
+      if (error) throw error;
+
+      const actualizadas = ventas.filter((v) => v.id !== venta.id);
+      setVentas(actualizadas);
+      if (expandida === venta.id) setExpandida(null);
+
+      try {
+        sessionStorage.removeItem("caja_resumen_cache");
+        sessionStorage.removeItem("pos_productos_cache");
+        sessionStorage.removeItem("stock_productos_cache");
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const clave = sessionStorage.key(i);
+          if (clave && clave.startsWith("ventas_pos_")) {
+            sessionStorage.removeItem(clave);
+          }
+        }
+      } catch {}
+
+      await guardarDatoLocal(cacheKey, actualizadas);
+      toast.success("Venta eliminada y stock repuesto.");
+    } catch (err) {
+      console.error(err);
+      toast.error(
+        "No se pudo eliminar la venta. Verifica tu conexión o permisos.",
+      );
+    } finally {
+      setEliminandoId(null);
+    }
+  }
+
   const totalGeneral = ventas.reduce((acc, v) => acc + Number(v.total || 0), 0);
   const totalDescuentos = ventas.reduce(
     (acc, v) => acc + (Number(v.descuento) || 0),
@@ -200,6 +260,7 @@ export default function VentasView() {
     return (
       <div key={v.id}>
         <button
+          type="button"
           onClick={() => setExpandida(abierta ? null : v.id)}
           className="w-full p-4 flex items-center justify-between text-left hover:bg-white/40 active:bg-white/60 transition gap-3"
         >
@@ -248,17 +309,30 @@ export default function VentasView() {
             </div>
           </div>
 
-          {abierta ? (
-            <ChevronUp
-              className="w-4 h-4 text-slate-400 shrink-0"
-              strokeWidth={1.5}
-            />
-          ) : (
-            <ChevronDown
-              className="w-4 h-4 text-slate-400 shrink-0"
-              strokeWidth={1.5}
-            />
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {esAdmin && (
+              <button
+                type="button"
+                disabled={eliminandoId === v.id}
+                onClick={(e) => eliminarVenta(v, e)}
+                className="w-8 h-8 rounded-full bg-white/90 border border-red-200/70 text-red-600 hover:bg-red-50 flex items-center justify-center active:scale-95 transition disabled:opacity-40"
+                title="Eliminar venta"
+              >
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+              </button>
+            )}
+            {abierta ? (
+              <ChevronUp
+                className="w-4 h-4 text-slate-400 shrink-0"
+                strokeWidth={1.5}
+              />
+            ) : (
+              <ChevronDown
+                className="w-4 h-4 text-slate-400 shrink-0"
+                strokeWidth={1.5}
+              />
+            )}
+          </div>
         </button>
 
         {abierta && (
@@ -323,6 +397,7 @@ export default function VentasView() {
 
           <div className="flex bg-slate-200/60 p-1 rounded-full text-xs font-semibold">
             <button
+              type="button"
               onClick={() => {
                 setExpandida(null);
                 setFiltro("turno");
@@ -336,6 +411,7 @@ export default function VentasView() {
               Turno Actual
             </button>
             <button
+              type="button"
               onClick={() => {
                 setExpandida(null);
                 setFiltro("todas");
@@ -351,6 +427,7 @@ export default function VentasView() {
           </div>
 
           <button
+            type="button"
             onClick={cerrarSesion}
             className="payno-card w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shrink-0"
             title="Bloquear POS"
