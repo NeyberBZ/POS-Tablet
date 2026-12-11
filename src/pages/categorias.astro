@@ -1,0 +1,8 @@
+---
+import AppLayout from "../layouts/AppLayout.astro";
+import CategoriasView from "../components/CategoriasView";
+---
+
+<AppLayout title="Categorías" activeTab="almacen">
+  <CategoriasView client:only="react" />
+</AppLayout>

@@ -10,15 +10,19 @@ import {
 import { sincronizarColaOffline } from "../lib/syncOffline";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
 import {
   LogOut,
   WifiOff,
   CreditCard,
   ArrowUpRight,
+  Warehouse,
   ShoppingCart,
   Boxes,
   Receipt,
   PlusCircle,
+  Users,
+  Tag,
 } from "lucide-react";
 
 interface ResumenCaja {
@@ -44,6 +48,19 @@ const RESUMEN_INICIAL: ResumenCaja = {
   ventasSip: 0,
   ventasOtros: 0,
   gastos: 0,
+};
+
+const SWAL_CAJA_CUSTOM_CLASS = {
+  container: "z-[9999]",
+  popup:
+    "rounded-[28px] bg-white/95 backdrop-blur-md border border-white shadow-xl p-6 max-w-sm w-full text-[#1c273a]",
+  title: "text-base font-bold text-[#1c273a] p-0",
+  htmlContainer: "m-0 mt-2 p-0 text-xs text-slate-600",
+  actions: "flex items-center justify-end gap-2 mt-5 w-full",
+  confirmButton:
+    "px-4 py-2.5 rounded-full bg-[#2f4364] hover:bg-[#23334e] text-white text-xs font-semibold transition active:scale-95 cursor-pointer",
+  cancelButton:
+    "px-4 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition active:scale-95 cursor-pointer",
 };
 
 function normalizarMetodo(metodo?: string | null): string {
@@ -83,7 +100,7 @@ function acumularVentaPorMetodo(
   const texto = normalizarMetodo(metodo);
   if (!texto) return;
 
-  // Soporta dos métodos cualesquiera: "yape:15.00+plin:10.00" o "efectivo:15.00+yape:10.00"
+  // Soporta formato dividido: "efectivo:200.00+yape:70.00" o "yape:15.00+plin:10.00"
   if (texto.includes("+")) {
     const partes = texto.split("+").filter(Boolean);
     for (const parte of partes) {
@@ -147,6 +164,7 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
   ]);
 
   const acumulado: ResumenCaja = { ...RESUMEN_INICIAL };
+
   for (const v of ventasData ?? []) {
     const monto = Number(v.total) || 0;
     acumularVentaPorMetodo(acumulado, v.metodo_pago, monto);
@@ -183,39 +201,66 @@ export default function CajaView() {
 
     try {
       if (!online) throw new Error("OFFLINE");
-
       await sincronizarColaOffline();
 
       const { data, error } = await supabase.rpc("obtener_resumen_caja");
-      if (error) throw error;
 
-      const cajaActiva: SesionCaja | null = data?.caja ?? null;
+      let cajaActiva: SesionCaja | null = null;
+      let nuevoResumen: ResumenCaja = RESUMEN_INICIAL;
+
+      if (!error && data) {
+        cajaActiva = (data.caja ?? null) as SesionCaja | null;
+        if (cajaActiva) {
+          nuevoResumen = await calcularResumenDirecto(cajaActiva.id);
+        }
+      } else {
+        const { data: abierta } = await supabase
+          .from("sesiones_caja")
+          .select("id, fecha_apertura, monto_inicial, estado")
+          .eq("estado", "abierta")
+          .order("fecha_apertura", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        cajaActiva = (abierta ?? null) as SesionCaja | null;
+        if (cajaActiva) {
+          nuevoResumen = await calcularResumenDirecto(cajaActiva.id);
+        }
+      }
+
       setSesion(cajaActiva);
       setCajaCache(cajaActiva);
+      await guardarDatoLocal("pos_sesion_cache", cajaActiva);
 
       if (cajaActiva) {
-        await guardarDatoLocal("pos_sesion_cache", cajaActiva);
-        const resDirecto = await calcularResumenDirecto(cajaActiva.id);
-        setResumen(resDirecto);
-        guardarResumenCache(cajaActiva.id, resDirecto);
-        await guardarDatoLocal(`caja_resumen_${cajaActiva.id}`, resDirecto);
+        setResumen(nuevoResumen);
+        guardarResumenCache(cajaActiva.id, nuevoResumen);
+        await guardarDatoLocal(RESUMEN_CACHE_KEY, {
+          cajaId: cajaActiva.id,
+          resumen: nuevoResumen,
+        });
       } else {
         setResumen(RESUMEN_INICIAL);
+        sessionStorage.removeItem(RESUMEN_CACHE_KEY);
       }
 
       setModoOffline(false);
     } catch {
-      setModoOffline(true);
+      const estaSinRed =
+        typeof navigator !== "undefined" ? !navigator.onLine : false;
+      setModoOffline(estaSinRed);
+
       const localCaja = await leerDatoLocal<SesionCaja>("pos_sesion_cache");
       if (localCaja) {
         setSesion(localCaja);
         setCajaCache(localCaja);
-        const localResumen = await leerDatoLocal<ResumenCaja>(
-          `caja_resumen_${localCaja.id}`,
-        );
-        if (localResumen) {
-          setResumen(normalizarResumen(localResumen));
-        }
+      }
+      const localResumen = await leerDatoLocal<{
+        cajaId: string;
+        resumen: ResumenCaja;
+      }>(RESUMEN_CACHE_KEY);
+      if (localResumen?.resumen) {
+        setResumen(normalizarResumen(localResumen.resumen));
       }
     } finally {
       setCargandoCaja(false);
@@ -227,23 +272,49 @@ export default function CajaView() {
 
     const onOnline = () => sincronizarTodo();
     const onOffline = () => setModoOffline(true);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        sincronizarTodo();
+      }
+    };
 
     window.addEventListener("pos:sync-offline", onOnline);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("focus", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       window.removeEventListener("pos:sync-offline", onOnline);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("focus", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
   async function abrirCaja(e: React.FormEvent) {
     e.preventDefault();
     if (procesando) return;
+
     const monto = parseFloat(montoInicial);
-    if (Number.isNaN(monto) || monto < 0) return;
+    if (isNaN(monto) || monto < 0) {
+      toast.warning("Ingresa un monto inicial válido.");
+      return;
+    }
+
+    const ok = await Swal.fire({
+      title: "¿Abrir turno de caja?",
+      html: `<p>Monto inicial en efectivo: <strong class="text-[#1c273a]">S/ ${monto.toFixed(2)}</strong></p>`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Abrir Caja",
+      cancelButtonText: "Cancelar",
+      reverseButtons: true,
+      buttonsStyling: false,
+      customClass: SWAL_CAJA_CUSTOM_CLASS,
+    });
+    if (!ok.isConfirmed) return;
 
     setProcesando(true);
     try {
@@ -259,43 +330,44 @@ export default function CajaView() {
         .select("id, fecha_apertura, monto_inicial, estado")
         .single();
 
-      if (error || !data) throw error || new Error("OPEN_ERR");
+      if (error) throw error;
 
-      setSesion(data);
-      setCajaCache(data);
-      setResumen(RESUMEN_INICIAL);
-      guardarResumenCache(data.id, RESUMEN_INICIAL);
-      await guardarDatoLocal("pos_sesion_cache", data);
-      await guardarDatoLocal(`caja_resumen_${data.id}`, RESUMEN_INICIAL);
-      sessionStorage.removeItem(GASTOS_CACHE_KEY);
-      setMontoInicial("");
-      setModoOffline(false);
-      toast.success("Caja abierta correctamente.");
-    } catch {
-      const cajaOffline: SesionCaja = {
+      if (data) {
+        setCajaCache(data);
+        setSesion(data);
+        setResumen(RESUMEN_INICIAL);
+        guardarResumenCache(data.id, RESUMEN_INICIAL);
+        await guardarDatoLocal("pos_sesion_cache", data);
+        sessionStorage.removeItem(GASTOS_CACHE_KEY);
+        setMontoInicial("");
+        setModoOffline(false);
+        toast.success("Turno de caja abierto correctamente.");
+      }
+    } catch (err) {
+      console.error(err);
+      const sesionOffline: SesionCaja = {
         id: `offline-caja-${Date.now()}`,
-        fecha_apertura: new Date().toISOString(),
         monto_inicial: monto,
         estado: "abierta",
+        fecha_apertura: new Date().toISOString(),
       };
 
       await encolarOperacionOffline({
-        tipo: "AJUSTE_STOCK",
+        tipo: "ABRIR_CAJA",
         payload: {
-          p_producto_id: cajaOffline.id,
-          p_nuevo_stock: monto,
-          p_diferencia: monto,
-          p_motivo: `Apertura de caja offline (${monto.toFixed(2)})`,
+          monto_inicial: monto,
+          abierta_por: usuario?.id ?? null,
+          fecha_apertura: sesionOffline.fecha_apertura,
         },
       });
 
-      setSesion(cajaOffline);
-      setCajaCache(cajaOffline);
+      setCajaCache(sesionOffline);
+      setSesion(sesionOffline);
       setResumen(RESUMEN_INICIAL);
-      await guardarDatoLocal("pos_sesion_cache", cajaOffline);
+      await guardarDatoLocal("pos_sesion_cache", sesionOffline);
       setMontoInicial("");
       setModoOffline(true);
-      toast.warning("Sin conexión: apertura registrada localmente.");
+      toast.warning("Sin conexión: apertura de caja guardada localmente.");
     } finally {
       setProcesando(false);
     }
@@ -304,26 +376,35 @@ export default function CajaView() {
   async function cerrarCaja(e: React.FormEvent) {
     e.preventDefault();
     if (!sesion || procesando) return;
+
     const real = parseFloat(montoReal);
-    if (Number.isNaN(real) || real < 0) return;
+    if (isNaN(real) || real < 0) {
+      toast.warning("Ingresa el conteo físico real de efectivo.");
+      return;
+    }
 
     const esperado =
-      Number(sesion.monto_inicial) +
-      Number(resumen.ventasEfectivo) -
-      Number(resumen.gastos);
+      Number(sesion.monto_inicial) + resumen.ventasEfectivo - resumen.gastos;
     const diferencia = real - esperado;
 
-    const confirmacion = await Swal.fire({
-      title: "¿Cerrar turno de caja?",
-      html: `<p style="font-size:13px;color:#334155">Efectivo esperado: <b>S/ ${esperado.toFixed(2)}</b><br/>Efectivo contado: <b>S/ ${real.toFixed(2)}</b><br/>Diferencia: <b>S/ ${diferencia.toFixed(2)}</b></p>`,
+    const ok = await Swal.fire({
+      title: "¿Confirmas el cierre de caja?",
+      html: `
+        <div class="space-y-1 leading-relaxed">
+          <p>Esperado: <strong class="text-[#1c273a]">S/ ${esperado.toFixed(2)}</strong></p>
+          <p>Real: <strong class="text-[#1c273a]">S/ ${real.toFixed(2)}</strong></p>
+          <p>Diferencia: <strong class="${diferencia < 0 ? "text-red-600" : "text-emerald-600"}">S/ ${diferencia.toFixed(2)}</strong></p>
+        </div>
+      `,
       icon: "warning",
       showCancelButton: true,
-      confirmButtonText: "Sí, cerrar caja",
+      confirmButtonText: "Cerrar Caja",
       cancelButtonText: "Cancelar",
-      confirmButtonColor: "#2f4364",
+      reverseButtons: true,
+      buttonsStyling: false,
+      customClass: SWAL_CAJA_CUSTOM_CLASS,
     });
-
-    if (!confirmacion.isConfirmed) return;
+    if (!ok.isConfirmed) return;
 
     setProcesando(true);
     try {
@@ -342,49 +423,104 @@ export default function CajaView() {
 
       if (error) throw error;
 
-      setSesion(null);
       setCajaCache(null);
-      setResumen(RESUMEN_INICIAL);
-      setMontoReal("");
       sessionStorage.removeItem(RESUMEN_CACHE_KEY);
       sessionStorage.removeItem(GASTOS_CACHE_KEY);
       await guardarDatoLocal("pos_sesion_cache", null);
+      setSesion(null);
+      setResumen(RESUMEN_INICIAL);
+      setMontoReal("");
       setModoOffline(false);
-      toast.success("Caja cerrada correctamente.");
-    } catch {
-      toast.error("No se pudo cerrar la caja sin conexión.");
+      toast.success(`Caja cerrada. Diferencia: S/ ${diferencia.toFixed(2)}`);
+    } catch (err) {
+      console.error(err);
+      await encolarOperacionOffline({
+        tipo: "CERRAR_CAJA",
+        payload: {
+          sesion_id: sesion.id,
+          fecha_cierre: new Date().toISOString(),
+          monto_final_esperado: esperado,
+          monto_final_real: real,
+          diferencia,
+        },
+      });
+
+      setCajaCache(null);
+      sessionStorage.removeItem(RESUMEN_CACHE_KEY);
+      sessionStorage.removeItem(GASTOS_CACHE_KEY);
+      await guardarDatoLocal("pos_sesion_cache", null);
+      setSesion(null);
+      setResumen(RESUMEN_INICIAL);
+      setMontoReal("");
+      setModoOffline(true);
+      toast.warning("Sin conexión: cierre de caja guardado para sincronizar.");
     } finally {
       setProcesando(false);
     }
   }
 
-  const montoInicialNum = Number(sesion?.monto_inicial || 0);
-  const ventasEfectivoNum = Number(resumen.ventasEfectivo || 0);
-  const ventasYapeNum = Number(resumen.ventasYape || 0);
-  const ventasPlinNum = Number(resumen.ventasPlin || 0);
-  const ventasTarjetaNum = Number(resumen.ventasTarjeta || 0);
-  const ventasDaleNum = Number(resumen.ventasDale || 0);
-  const ventasSipNum = Number(resumen.ventasSip || 0);
-  const ventasOtrosNum = Number(resumen.ventasOtros || 0);
-  const gastosNum = Number(resumen.gastos || 0);
+  if (cargandoCaja) {
+    return (
+      <p className="text-center text-slate-400 py-10">Verificando caja...</p>
+    );
+  }
 
-  const totalDigital =
-    ventasYapeNum +
-    ventasPlinNum +
-    ventasTarjetaNum +
-    ventasDaleNum +
-    ventasSipNum +
-    ventasOtrosNum;
+  if (!sesion) {
+    return (
+      <form
+        onSubmit={abrirCaja}
+        className="max-w-md mx-auto payno-card rounded-[28px] p-6 space-y-4"
+      >
+        <h2 className="text-xl font-bold text-[#1c273a]">Apertura de Caja</h2>
+        <input
+          type="number"
+          step="0.01"
+          min="0"
+          required
+          placeholder="Monto inicial en efectivo (S/)"
+          value={montoInicial}
+          onChange={(e) => setMontoInicial(e.target.value)}
+          className="w-full p-3.5 bg-white/85 border border-white rounded-2xl text-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+        />
+        <button
+          type="submit"
+          disabled={procesando}
+          className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+        >
+          {procesando ? "Abriendo..." : "Abrir Turno de Caja"}
+        </button>
+      </form>
+    );
+  }
 
-  const efectivoEsperado = montoInicialNum + ventasEfectivoNum - gastosNum;
+  const totalNoEfectivo =
+    resumen.ventasYape +
+    resumen.ventasPlin +
+    resumen.ventasTarjeta +
+    resumen.ventasDale +
+    resumen.ventasSip +
+    resumen.ventasOtros;
+
+  const esperadoEfectivo =
+    Number(sesion.monto_inicial) + resumen.ventasEfectivo - resumen.gastos;
+  const realNum = parseFloat(montoReal);
+  const tieneConteo = !isNaN(realNum);
+  const diffPrevia = tieneConteo ? realNum - esperadoEfectivo : 0;
 
   return (
-    <div className="max-w-2xl mx-auto space-y-5">
+    <div className="max-w-lg mx-auto space-y-6">
       {/* Header estilo Payno */}
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <p className="text-xs text-slate-500">Control de Turno</p>
-          <h1 className="text-xl font-bold text-[#1c273a]">Caja y Cuadre</h1>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-full payno-btn-primary flex items-center justify-center font-bold text-sm">
+            POS
+          </div>
+          <div>
+            <p className="text-xs text-slate-500">Bienvenido</p>
+            <h1 className="text-base font-bold text-[#1c273a]">
+              Control de Caja
+            </h1>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -394,26 +530,14 @@ export default function CajaView() {
               Offline
             </span>
           )}
-
-          {!cargandoCaja && (
-            <span
-              className={`payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
-                sesion ? "text-emerald-700" : "text-amber-700"
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  sesion ? "bg-emerald-500" : "bg-amber-500 animate-pulse"
-                }`}
-              />
-              {sesion ? "Abierta" : "Cerrada"}
-            </span>
-          )}
-
+          <span className="payno-card px-3 py-1.5 rounded-full text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            Abierta
+          </span>
           <button
             type="button"
             onClick={cerrarSesion}
-            className="payno-card w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shrink-0"
+            className="payno-card w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition"
             title="Bloquear POS"
           >
             <LogOut className="w-4 h-4" strokeWidth={1.5} />
@@ -421,203 +545,231 @@ export default function CajaView() {
         </div>
       </div>
 
-      {/* Accesos rápidos */}
-      <div className="grid grid-cols-3 gap-2.5">
-        <a
-          href="/"
-          className="payno-card rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-semibold text-[#1c273a] hover:bg-white/90 transition"
-        >
-          <ShoppingCart className="w-4 h-4 text-[#2f4364]" strokeWidth={1.5} />
-          <span>POS</span>
-        </a>
-        <a
-          href="/almacen"
-          className="payno-card rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-semibold text-[#1c273a] hover:bg-white/90 transition"
-        >
-          <Boxes className="w-4 h-4 text-[#2f4364]" strokeWidth={1.5} />
-          <span>Almacén</span>
-        </a>
-        <a
-          href="/gastos"
-          className="payno-card rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-semibold text-[#1c273a] hover:bg-white/90 transition"
-        >
-          <Receipt className="w-4 h-4 text-[#2f4364]" strokeWidth={1.5} />
-          <span>Gastos</span>
-        </a>
+      {/* Tarjeta Principal de Balance (Efectivo Esperado) */}
+      <div className="payno-card rounded-[28px] p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-slate-500 text-xs font-medium">
+            <span className="w-7 h-7 rounded-full bg-slate-100 text-[#2f4364] flex items-center justify-center">
+              <CreditCard className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </span>
+            <span>Efectivo Esperado en Caja</span>
+          </div>
+          <a
+            href="/ventas"
+            className="payno-btn-primary w-9 h-9 rounded-full flex items-center justify-center text-sm active:scale-95 transition"
+            title="Ver ventas"
+          >
+            <ArrowUpRight className="w-4 h-4" strokeWidth={1.5} />
+          </a>
+        </div>
+
+        <div>
+          <p className="text-4xl font-light tracking-tight text-[#1c273a]">
+            S/ {esperadoEfectivo.toFixed(2)}
+          </p>
+          <span className="inline-block mt-2.5 px-3 py-1 rounded-full bg-white/80 border border-slate-200/70 text-[11px] font-medium text-slate-500">
+            Inicial: S/ {Number(sesion.monto_inicial).toFixed(2)} · Otros: S/{" "}
+            {totalNoEfectivo.toFixed(2)}
+          </span>
+        </div>
       </div>
 
-      {cargandoCaja ? (
-        <div className="payno-card rounded-[28px] p-8 text-center text-slate-400 text-sm">
-          Cargando estado de caja...
+      {/* Acciones Rápidas */}
+      <div className="space-y-3">
+        <h2 className="text-sm font-semibold text-[#1c273a] px-1">
+          Acciones Rápidas
+        </h2>
+        <div className="grid grid-cols-6 sm:grid-cols-5 gap-2.5 text-center">
+          {[
+            { label: "Vender", href: "/", icon: ShoppingCart },
+            { label: "Stock", href: "/stock", icon: Boxes },
+            { label: "Gasto", href: "/gastos", icon: Receipt },
+            { label: "Almacén", href: "/almacen", icon: Warehouse },
+            { label: "Usuarios", href: "/usuarios", icon: Users },
+            { label: "Categorías", href: "/categorias", icon: Tag },
+          ].map((item) => {
+            const Icono = item.icon;
+            return (
+              <a
+                key={item.label}
+                href={item.href}
+                data-admin-only={item.label === "Usuarios" ? "true" : undefined}
+                className="flex flex-col items-center gap-2 group"
+              >
+                <div className="payno-card w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center text-[#2f4364] group-active:scale-95 transition">
+                  <Icono className="w-5 h-5" strokeWidth={1.5} />
+                </div>
+                <span className="text-xs font-medium text-slate-600 truncate w-full">
+                  {item.label}
+                </span>
+              </a>
+            );
+          })}
         </div>
-      ) : !sesion ? (
-        <form
-          onSubmit={abrirCaja}
-          className="payno-card rounded-[28px] p-6 space-y-4"
-        >
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-full bg-[#2f4364]/10 text-[#2f4364] flex items-center justify-center">
-              <PlusCircle className="w-4 h-4" strokeWidth={1.6} />
-            </div>
-            <div>
-              <h2 className="font-bold text-sm text-[#1c273a]">
-                Aperturar Caja
-              </h2>
-              <p className="text-xs text-slate-500">
-                Ingresa el efectivo inicial para comenzar el turno
-              </p>
-            </div>
-          </div>
+      </div>
 
-          <input
-            type="number"
-            step="0.01"
-            min="0"
-            required
-            placeholder="Monto inicial en efectivo (S/)"
-            value={montoInicial}
-            onChange={(e) => setMontoInicial(e.target.value)}
-            className="w-full p-3.5 bg-white/90 border border-white rounded-2xl text-sm font-semibold text-[#1c273a] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-          />
+      {/* Resumen del Turno */}
+      <div className="space-y-2.5">
+        <div className="flex justify-between items-center px-1">
+          <h2 className="text-sm font-semibold text-[#1c273a]">
+            Resumen del Turno
+          </h2>
+          <a href="/ventas" className="text-xs font-medium text-slate-500">
+            Ver todo
+          </a>
+        </div>
 
-          <button
-            type="submit"
-            disabled={procesando}
-            className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-40"
-          >
-            {procesando ? "Abriendo caja..." : "Abrir Caja"}
-          </button>
-        </form>
-      ) : (
-        <div className="space-y-4">
-          {/* Resumen de Efectivo Esperado */}
-          <div className="payno-card rounded-[28px] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">
-                Efectivo esperado en caja
-              </span>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-                Turno activo
-              </span>
-            </div>
-
-            <p className="text-3xl font-bold tracking-tight text-[#1c273a]">
-              S/ {efectivoEsperado.toFixed(2)}
-            </p>
-
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/60 text-xs">
-              <div>
-                <span className="block text-[11px] text-slate-400">
-                  Inicial
-                </span>
-                <strong className="text-[#1c273a]">
-                  S/ {montoInicialNum.toFixed(2)}
-                </strong>
-              </div>
-              <div>
-                <span className="block text-[11px] text-slate-400">
-                  + Ventas Efectivo
-                </span>
-                <strong className="text-emerald-700">
-                  S/ {ventasEfectivoNum.toFixed(2)}
-                </strong>
-              </div>
-              <div>
-                <span className="block text-[11px] text-slate-400">
-                  - Gastos
-                </span>
-                <strong className="text-red-600">
-                  S/ {gastosNum.toFixed(2)}
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Desglose por método de pago */}
-          <div className="payno-card rounded-[28px] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-sm text-[#1c273a] flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-[#2f4364]" />
-                Ventas por método de pago
-              </h2>
-              <span className="text-xs font-semibold text-[#2f4364]">
-                Digital: S/ {totalDigital.toFixed(2)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-              <div className="rounded-2xl bg-white/80 p-3 border border-white">
-                <span className="block text-[11px] text-slate-500">
-                  Efectivo
-                </span>
-                <strong className="text-sm text-[#1c273a]">
-                  S/ {ventasEfectivoNum.toFixed(2)}
-                </strong>
-              </div>
-              <div className="rounded-2xl bg-white/80 p-3 border border-white">
-                <span className="block text-[11px] text-slate-500">Yape</span>
-                <strong className="text-sm text-[#1c273a]">
-                  S/ {ventasYapeNum.toFixed(2)}
-                </strong>
-              </div>
-              <div className="rounded-2xl bg-white/80 p-3 border border-white">
-                <span className="block text-[11px] text-slate-500">Plin</span>
-                <strong className="text-sm text-[#1c273a]">
-                  S/ {ventasPlinNum.toFixed(2)}
-                </strong>
-              </div>
-              <div className="rounded-2xl bg-white/80 p-3 border border-white">
-                <span className="block text-[11px] text-slate-500">
-                  Tarjeta
-                </span>
-                <strong className="text-sm text-[#1c273a]">
-                  S/ {ventasTarjetaNum.toFixed(2)}
-                </strong>
-              </div>
-              <div className="rounded-2xl bg-white/80 p-3 border border-white">
-                <span className="block text-[11px] text-slate-500">Dale</span>
-                <strong className="text-sm text-[#1c273a]">
-                  S/ {ventasDaleNum.toFixed(2)}
-                </strong>
-              </div>
-              <div className="rounded-2xl bg-white/80 p-3 border border-white">
-                <span className="block text-[11px] text-slate-500">SIP</span>
-                <strong className="text-sm text-[#1c273a]">
-                  S/ {ventasSipNum.toFixed(2)}
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Cerrar / Cuadrar Caja */}
-          <form
-            onSubmit={cerrarCaja}
-            className="payno-card rounded-[28px] p-5 space-y-3"
-          >
-            <h3 className="font-bold text-sm text-[#1c273a]">
-              Cuadre y Cierre de Caja
-            </h3>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              required
-              placeholder="Efectivo real contado en caja (S/)"
-              value={montoReal}
-              onChange={(e) => setMontoReal(e.target.value)}
-              className="w-full p-3.5 bg-white/90 border border-white rounded-2xl text-sm font-semibold text-[#1c273a] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-            <button
-              type="submit"
-              disabled={procesando}
-              className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-40"
+        <div className="payno-card rounded-[24px] divide-y divide-slate-200/50 overflow-hidden">
+          {[
+            {
+              label: "Ventas en Efectivo",
+              sub: "Ingresos directos",
+              monto: resumen.ventasEfectivo,
+              signo: "+",
+              color: "text-emerald-600",
+              badgeBg: "bg-emerald-50 text-emerald-600",
+            },
+            {
+              label: "Yape",
+              sub: "Billetera digital",
+              monto: resumen.ventasYape,
+              signo: "+",
+              color: "text-purple-600",
+              badgeBg: "bg-purple-50 text-purple-600",
+            },
+            {
+              label: "Plin",
+              sub: "Billetera digital",
+              monto: resumen.ventasPlin,
+              signo: "+",
+              color: "text-sky-600",
+              badgeBg: "bg-sky-50 text-sky-600",
+            },
+            {
+              label: "Tarjeta",
+              sub: "POS / Débito o Crédito",
+              monto: resumen.ventasTarjeta,
+              signo: "+",
+              color: "text-[#2f4364]",
+              badgeBg: "bg-slate-100 text-[#2f4364]",
+            },
+            {
+              label: "Dale",
+              sub: "Pago digital",
+              monto: resumen.ventasDale,
+              signo: "+",
+              color: "text-indigo-600",
+              badgeBg: "bg-indigo-50 text-indigo-600",
+            },
+            {
+              label: "SIP",
+              sub: "Pago digital",
+              monto: resumen.ventasSip,
+              signo: "+",
+              color: "text-teal-600",
+              badgeBg: "bg-teal-50 text-teal-600",
+            },
+            {
+              label: "Otros Pagos",
+              sub: "Transferencias u otros",
+              monto: resumen.ventasOtros,
+              signo: "+",
+              color: "text-slate-700",
+              badgeBg: "bg-slate-100 text-slate-600",
+            },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className="p-4 flex items-center justify-between"
             >
-              {procesando ? "Cerrando caja..." : "Cerrar Caja"}
-            </button>
-          </form>
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${item.badgeBg}`}
+                >
+                  {item.signo}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#1c273a]">
+                    {item.label}
+                  </p>
+                  <p className="text-xs text-slate-400">{item.sub}</p>
+                </div>
+              </div>
+              <span className={`font-semibold ${item.color}`}>
+                {item.signo}S/ {Number(item.monto || 0).toFixed(2)}
+              </span>
+            </div>
+          ))}
+
+          <div className="p-4 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-50 text-red-500 flex items-center justify-center font-bold">
+                -
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#1c273a]">
+                  Gastos Registrados
+                </p>
+                <p className="text-xs text-slate-400">Salidas de caja</p>
+              </div>
+            </div>
+            <span className="font-semibold text-slate-700">
+              -S/ {resumen.gastos.toFixed(2)}
+            </span>
+          </div>
         </div>
-      )}
+      </div>
+
+      {/* Cierre de Caja */}
+      <form
+        onSubmit={cerrarCaja}
+        className="payno-card rounded-[28px] p-5 space-y-3"
+      >
+        <label className="block text-xs font-semibold text-slate-600">
+          Conteo físico real para cerrar turno (S/)
+        </label>
+        <input
+          type="number"
+          step="0.01"
+          min="0"
+          required
+          placeholder="0.00"
+          value={montoReal}
+          onChange={(e) => setMontoReal(e.target.value)}
+          className="w-full p-3.5 bg-white/90 border border-slate-200/80 rounded-2xl text-lg focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+        />
+
+        {tieneConteo && (
+          <div
+            className={`p-3 rounded-2xl text-xs font-semibold flex justify-between ${
+              Math.abs(diffPrevia) < 0.01
+                ? "bg-emerald-50 text-emerald-700"
+                : diffPrevia > 0
+                  ? "bg-blue-50 text-blue-700"
+                  : "bg-red-50 text-red-700"
+            }`}
+          >
+            <span>
+              {Math.abs(diffPrevia) < 0.01
+                ? "Cuadre exacto"
+                : diffPrevia > 0
+                  ? "Sobrante"
+                  : "Faltante"}
+            </span>
+            <span>
+              {diffPrevia > 0 ? "+" : ""}S/ {diffPrevia.toFixed(2)}
+            </span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={procesando}
+          className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+        >
+          {procesando ? "Cerrando..." : "Cerrar y Cuadrar Caja"}
+        </button>
+      </form>
     </div>
   );
 }
