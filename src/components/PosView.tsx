@@ -16,6 +16,7 @@ import {
 } from "../lib/metodosPago";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
 import {
   AlertCircle,
   ShoppingCart,
@@ -28,7 +29,7 @@ import {
   LogOut,
   WifiOff,
   Receipt,
-  X,
+  ArrowLeft,
 } from "lucide-react";
 
 export type { MetodoPago };
@@ -48,6 +49,24 @@ interface CartItem extends ProductoVenta {
 
 const PRODS_CACHE_KEY = "pos_productos_cache";
 const TOP_IDS_CACHE_KEY = "pos_top_vendidos_ids";
+
+const SWAL_PAYNO_CUSTOM_CLASS = {
+  container: "z-[9999]",
+  popup:
+    "rounded-[28px] bg-white/95 backdrop-blur-md border border-white shadow-xl p-6 max-w-sm w-full text-[#1c273a]",
+  title: "text-base font-bold text-[#1c273a] p-0",
+  htmlContainer: "m-0 mt-2 p-0 text-xs text-slate-600",
+  actions: "flex items-center justify-end gap-2 mt-5 w-full",
+  confirmButton:
+    "px-4 py-2.5 rounded-full bg-[#2f4364] hover:bg-[#23334e] text-white text-xs font-semibold transition active:scale-95 cursor-pointer",
+  cancelButton:
+    "px-4 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition active:scale-95 cursor-pointer",
+};
+
+function elegirOtroMetodo(excluir: MetodoPago): MetodoPago {
+  const alternativa = METODOS_PAGO.find((m) => m.id !== excluir);
+  return alternativa ? alternativa.id : "plin";
+}
 
 function resolverVendedorId(): string | null {
   const actual = getUsuarioActual();
@@ -123,7 +142,10 @@ export default function PosView() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [metodoPago, setMetodoPago] = useState<MetodoPago>("efectivo");
-  const [modalPagoAbierto, setModalPagoAbierto] = useState(false);
+  const [pagoDividido, setPagoDividido] = useState(false);
+  const [metodoPagoDos, setMetodoPagoDos] = useState<MetodoPago>("yape");
+  const [montoSegundoMetodoInput, setMontoSegundoMetodoInput] = useState("");
+  const [pasoCobro, setPasoCobro] = useState(false);
   const [aplicarDescuento, setAplicarDescuento] = useState(false);
   const [montoDescuentoInput, setMontoDescuentoInput] = useState("");
   const [procesando, setProcesando] = useState(false);
@@ -136,9 +158,18 @@ export default function PosView() {
     () => !getCajaCache(),
   );
 
-  const resetearDescuento = () => {
+  const seleccionarPrimerMetodo = (nuevoMetodo: MetodoPago) => {
+    setMetodoPago(nuevoMetodo);
+    if (metodoPagoDos === nuevoMetodo) {
+      setMetodoPagoDos(elegirOtroMetodo(nuevoMetodo));
+    }
+  };
+
+  const resetearCobroExtra = () => {
     setAplicarDescuento(false);
     setMontoDescuentoInput("");
+    setPagoDividido(false);
+    setMontoSegundoMetodoInput("");
   };
 
   async function persistirProductos(lista: ProductoVenta[]) {
@@ -207,8 +238,11 @@ export default function PosView() {
       }
 
       setModoOffline(false);
-    } catch {
-      setModoOffline(true);
+    } catch (err) {
+      console.error("Error al sincronizar POS:", err);
+      const sinRed = typeof navigator !== "undefined" && !navigator.onLine;
+      if (sinRed) setModoOffline(true);
+
       const localProds = await consultarProductosOffline(busqueda);
       if (localProds.length > 0) {
         setProductos(localProds);
@@ -397,12 +431,14 @@ export default function PosView() {
       showCancelButton: true,
       confirmButtonText: "Sí, vaciar",
       cancelButtonText: "Cancelar",
-      confirmButtonColor: "#2f4364",
+      reverseButtons: true,
+      buttonsStyling: false,
+      customClass: SWAL_PAYNO_CUSTOM_CLASS,
     });
     if (res.isConfirmed) {
       setCart([]);
-      setModalPagoAbierto(false);
-      resetearDescuento();
+      setPasoCobro(false);
+      resetearCobroExtra();
       toast.success("Ticket vaciado.");
     }
   }
@@ -419,7 +455,20 @@ export default function PosView() {
   const descuentoAplicado = Math.min(subtotal, descuentoSolicitado);
   const totalFinal = Math.max(0, subtotal - descuentoAplicado);
 
-  const abrirModalPago = () => {
+  const segundoMetodoEfectivo: MetodoPago =
+    metodoPagoDos === metodoPago ? elegirOtroMetodo(metodoPago) : metodoPagoDos;
+
+  const montoSegundoSolicitado = pagoDividido
+    ? Math.max(0, parseFloat(montoSegundoMetodoInput) || 0)
+    : 0;
+  const montoSegundoAplicado = pagoDividido
+    ? Math.min(totalFinal, montoSegundoSolicitado)
+    : 0;
+  const montoPrimerAplicado = pagoDividido
+    ? Math.max(0, Number((totalFinal - montoSegundoAplicado).toFixed(2)))
+    : totalFinal;
+
+  const abrirSeccionCobro = () => {
     if (!sesion?.id) {
       toast.warning("Debes abrir caja antes de registrar ventas.");
       return;
@@ -439,8 +488,8 @@ export default function PosView() {
       }
     }
 
-    resetearDescuento();
-    setModalPagoAbierto(true);
+    resetearCobroExtra();
+    setPasoCobro(true);
   };
 
   const finalizarVenta = async () => {
@@ -463,11 +512,15 @@ export default function PosView() {
       }
     }
 
-    const etiquetaMetodo = obtenerEtiquetaMetodo(metodoPago).toUpperCase();
+    const metodoGuardar = pagoDividido
+      ? `${metodoPago}:${montoPrimerAplicado.toFixed(2)}+${segundoMetodoEfectivo}:${montoSegundoAplicado.toFixed(2)}`
+      : metodoPago;
+
+    const etiquetaMetodo = pagoDividido
+      ? `${obtenerEtiquetaMetodo(metodoPago)} S/ ${montoPrimerAplicado.toFixed(2)} + ${obtenerEtiquetaMetodo(segundoMetodoEfectivo)} S/ ${montoSegundoAplicado.toFixed(2)}`
+      : obtenerEtiquetaMetodo(metodoPago).toUpperCase();
 
     setProcesando(true);
-    setModalPagoAbierto(false);
-
     const vendedorActualId = resolverVendedorId();
     const totalCobrado = totalFinal;
     const descuentoCobrado = descuentoAplicado;
@@ -512,14 +565,16 @@ export default function PosView() {
           usuario_id: vendedorActualId,
           descuento: descuentoCobrado,
           total: totalCobrado,
-          metodo_pago: metodoPago,
+          metodo_pago: metodoGuardar,
         })
         .select("id")
         .single();
 
-      if (errVenta || !venta) throw errVenta || new Error("VENTA_ERROR");
+      if (errVenta || !venta) {
+        throw errVenta || new Error("VENTA_ERROR");
+      }
 
-      await Promise.all([
+      const [resDetalle, ...resStock] = await Promise.all([
         supabase.from("detalle_ventas").insert(
           detallesPayload.map(({ nombre: _n, ...d }) => ({
             ...d,
@@ -534,11 +589,17 @@ export default function PosView() {
         ),
       ]);
 
+      if (resDetalle.error) throw resDetalle.error;
+      const errRpc = resStock.find((r) => r.error)?.error;
+      if (errRpc) throw errRpc;
+
       sessionStorage.removeItem("caja_resumen_cache");
       sessionStorage.removeItem("stock_productos_cache");
 
       setCart([]);
-      resetearDescuento();
+      setPasoCobro(false);
+      resetearCobroExtra();
+      setModoOffline(false);
       await sincronizarPos();
 
       const textoDescuento =
@@ -552,16 +613,21 @@ export default function PosView() {
 
       await Swal.fire({
         title: "Venta agregada",
-        html: `<p style="font-size:14px;color:#334155">Método: <b>${metodoCobrado}</b> · ${itemsCobrados} ítem(s)${
+        html: `<p class="text-xs text-slate-600">Método: <strong class="text-[#1c273a]">${metodoCobrado}</strong> · ${itemsCobrados} ítem(s)${
           descuentoCobrado > 0
-            ? `<br/>Descuento: <b style="color:#059669">-S/ ${descuentoCobrado.toFixed(2)}</b>`
+            ? `<br/>Descuento: <strong class="text-emerald-700">-S/ ${descuentoCobrado.toFixed(2)}</strong>`
             : ""
-        }</p><p style="font-size:24px;font-weight:700;color:#059669;margin-top:6px">S/ ${totalCobrado.toFixed(2)}</p>`,
+        }</p><p class="text-2xl font-bold text-emerald-600 mt-2">S/ ${totalCobrado.toFixed(2)}</p>`,
         icon: "success",
         timer: 1400,
         showConfirmButton: false,
+        buttonsStyling: false,
+        customClass: SWAL_PAYNO_CUSTOM_CLASS,
       });
-    } catch {
+    } catch (err) {
+      console.error("Error al registrar venta:", err);
+      const sinRed = typeof navigator !== "undefined" && !navigator.onLine;
+
       await encolarOperacionOffline({
         tipo: "INSERT_VENTA",
         payload: {
@@ -569,7 +635,7 @@ export default function PosView() {
           usuario_id: vendedorActualId,
           descuento: descuentoCobrado,
           total: totalCobrado,
-          metodo_pago: metodoPago,
+          metodo_pago: metodoGuardar,
           detalles: detallesPayload,
           created_at: new Date().toISOString(),
         },
@@ -579,12 +645,22 @@ export default function PosView() {
       sessionStorage.removeItem("caja_resumen_cache");
       sessionStorage.removeItem("stock_productos_cache");
 
-      setModoOffline(true);
       setCart([]);
-      resetearDescuento();
-      toast.warning(
-        `Venta agregada sin conexión (S/ ${totalCobrado.toFixed(2)}) · ${itemsCobrados} ítem(s). Se sincronizará al reconectar.`,
-      );
+      setPasoCobro(false);
+      resetearCobroExtra();
+
+      if (sinRed) {
+        setModoOffline(true);
+        toast.warning(
+          `Venta agregada sin conexión (S/ ${totalCobrado.toFixed(2)}) · ${itemsCobrados} ítem(s). Se sincronizará al reconectar.`,
+        );
+      } else {
+        const detalleErr =
+          (err as { message?: string })?.message || "Revisa la consola";
+        toast.error(
+          `Error al guardar en Supabase (${detalleErr}). Se guardó en cola local para reintentar.`,
+        );
+      }
     } finally {
       setProcesando(false);
     }
@@ -618,6 +694,221 @@ export default function PosView() {
   const filtrados = !q
     ? productosTop9
     : productos.filter((p) => coincideBusqueda(p, q));
+
+  if (pasoCobro && cart.length > 0) {
+    return (
+      <div className="min-h-[calc(100dvh-7rem)] w-full flex items-center justify-center px-2 py-4">
+        <div className="payno-card w-full max-w-2xl rounded-[28px] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/60">
+            <div>
+              <p className="text-xs text-slate-500">
+                {totalItems} ítem(s) en el ticket
+              </p>
+              <h2 className="text-lg font-bold text-[#1c273a]">Cobrar Venta</h2>
+            </div>
+
+            <button
+              type="button"
+              disabled={procesando}
+              onClick={() => {
+                setPasoCobro(false);
+                resetearCobroExtra();
+              }}
+              className="payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:text-[#1c273a] inline-flex items-center gap-1.5 transition disabled:opacity-40"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
+              Volver
+            </button>
+          </div>
+
+          <div className="grid grid-cols-12 gap-3 items-stretch">
+            {/* Izquierda: Monto total + Descuento + Pago mixto (2 métodos cualquiera) */}
+            <div className="col-span-9 rounded-2xl bg-white/80 border border-white p-4 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <span className="block text-xs font-medium text-slate-500">
+                  Monto total
+                </span>
+                <span className="block text-3xl font-bold tracking-tight text-[#1c273a]">
+                  S/ {totalFinal.toFixed(2)}
+                </span>
+                {descuentoAplicado > 0 && (
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <span className="text-slate-400 line-through">
+                      S/ {subtotal.toFixed(2)}
+                    </span>
+                    <span className="font-semibold text-emerald-700">
+                      -S/ {descuentoAplicado.toFixed(2)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Descuento opcional */}
+              <div className="pt-3 border-t border-slate-200/60 space-y-2">
+                <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-[#1c273a]">
+                    <input
+                      type="checkbox"
+                      checked={aplicarDescuento}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAplicarDescuento(checked);
+                        if (!checked) setMontoDescuentoInput("");
+                      }}
+                      className="w-4 h-4 rounded accent-[#2f4364] cursor-pointer"
+                    />
+                    Aplicar descuento
+                  </span>
+                </label>
+
+                {aplicarDescuento && (
+                  <div className="space-y-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={subtotal}
+                      placeholder="Monto descuento (S/)"
+                      value={montoDescuentoInput}
+                      onChange={(e) => setMontoDescuentoInput(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                    />
+                    {descuentoSolicitado > subtotal && (
+                      <p className="text-[11px] text-amber-700">
+                        Máximo S/ {subtotal.toFixed(2)}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Pago dividido en 2 métodos (billeteras / efectivo / tarjeta) */}
+              <div className="pt-3 border-t border-slate-200/60 space-y-2">
+                <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-[#1c273a]">
+                    <input
+                      type="checkbox"
+                      checked={pagoDividido}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPagoDividido(checked);
+                        if (checked && metodoPagoDos === metodoPago) {
+                          setMetodoPagoDos(elegirOtroMetodo(metodoPago));
+                        }
+                        if (!checked) setMontoSegundoMetodoInput("");
+                      }}
+                      className="w-4 h-4 rounded accent-[#2f4364] cursor-pointer"
+                    />
+                    Dividir pago (2 métodos)
+                  </span>
+                </label>
+
+                {pagoDividido && (
+                  <div className="space-y-2 pt-1">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-500">
+                        2.º método de pago
+                      </label>
+                      <select
+                        value={segundoMetodoEfectivo}
+                        onChange={(e) =>
+                          setMetodoPagoDos(e.target.value as MetodoPago)
+                        }
+                        className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                      >
+                        {METODOS_PAGO.filter((m) => m.id !== metodoPago).map(
+                          (m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.label}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-500">
+                        Monto en {obtenerEtiquetaMetodo(segundoMetodoEfectivo)}{" "}
+                        (S/)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={totalFinal}
+                        placeholder="0.00"
+                        value={montoSegundoMetodoInput}
+                        onChange={(e) =>
+                          setMontoSegundoMetodoInput(e.target.value)
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                      />
+                    </div>
+
+                    <div className="rounded-xl bg-slate-100/90 px-3 py-2 text-[11px] space-y-1">
+                      <div className="flex justify-between text-slate-600">
+                        <span>
+                          {obtenerEtiquetaMetodo(metodoPago)} (1.er método):
+                        </span>
+                        <strong className="text-[#1c273a]">
+                          S/ {montoPrimerAplicado.toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between text-slate-600">
+                        <span>
+                          {obtenerEtiquetaMetodo(segundoMetodoEfectivo)} (2.º
+                          método):
+                        </span>
+                        <strong className="text-[#2f4364]">
+                          S/ {montoSegundoAplicado.toFixed(2)}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Derecha: Métodos de pago (ícono arriba y texto debajo) */}
+            <div className="col-span-3 rounded-2xl bg-slate-200/50 p-2 grid grid-cols-1 gap-1.5 content-start">
+              {METODOS_PAGO.map((m) => {
+                const activo = metodoPago === m.id;
+
+                return (
+                  <button
+                    type="button"
+                    key={m.id}
+                    title={m.label}
+                    onClick={() => seleccionarPrimerMetodo(m.id)}
+                    className={`py-2.5 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition ${
+                      activo
+                        ? "bg-white text-[#1c273a] border-white shadow-sm font-semibold"
+                        : "bg-white/60 text-slate-600 border-transparent hover:bg-white/85 font-medium"
+                    }`}
+                  >
+                    <IconoMetodoPago metodo={m.id} className="w-8 h-8" />
+                    <span className="text-[10px] leading-tight truncate w-full text-center">
+                      {m.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={cart.length === 0 || procesando || !sesion?.id}
+            onClick={finalizarVenta}
+            className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
+          >
+            <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+            {procesando ? "Procesando..." : "Confirmar Cobro"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -663,6 +954,7 @@ export default function PosView() {
           )}
 
           <button
+            type="button"
             onClick={cerrarSesion}
             className="payno-card w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shrink-0"
             title="Bloquear POS"
@@ -718,6 +1010,7 @@ export default function PosView() {
               return (
                 <button
                   key={prod.id}
+                  type="button"
                   disabled={sinStock}
                   onClick={() => agregarAlCarrito(prod)}
                   className={`payno-card rounded-3xl p-2 text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
@@ -797,7 +1090,7 @@ export default function PosView() {
           </div>
         </div>
 
-        {/* Ticket Actual (Panel Glass Flotante) */}
+        {/* Ticket Actual */}
         <div className="payno-card rounded-[28px] p-5 flex flex-col gap-4 sticky top-5">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200/60">
             <div className="flex items-center gap-2.5">
@@ -815,6 +1108,7 @@ export default function PosView() {
             </div>
             {cart.length > 0 && (
               <button
+                type="button"
                 onClick={vaciarTicket}
                 className="p-2 rounded-full text-slate-400 hover:text-red-500 hover:bg-red-50 transition"
                 title="Vaciar ticket"
@@ -846,6 +1140,7 @@ export default function PosView() {
                   </div>
                   <div className="flex items-center gap-1.5 bg-white/80 rounded-full p-1 border border-slate-200/60">
                     <button
+                      type="button"
                       onClick={() => cambiarCantidad(item.id, -1)}
                       className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-90 transition"
                     >
@@ -855,6 +1150,7 @@ export default function PosView() {
                       {item.cantidad}
                     </span>
                     <button
+                      type="button"
                       onClick={() => cambiarCantidad(item.id, 1)}
                       className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-90 transition"
                     >
@@ -866,7 +1162,6 @@ export default function PosView() {
             )}
           </div>
 
-          {/* Pie de ticket */}
           {cart.length > 0 && (
             <div className="space-y-3 pt-2 border-t border-slate-200/60">
               <div className="flex justify-between items-baseline px-1 pt-1">
@@ -881,7 +1176,7 @@ export default function PosView() {
               <button
                 type="button"
                 disabled={cart.length === 0 || procesando || !sesion?.id}
-                onClick={abrirModalPago}
+                onClick={abrirSeccionCobro}
                 className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
               >
                 <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
@@ -891,167 +1186,6 @@ export default function PosView() {
           )}
         </div>
       </div>
-
-      {/* Modal de selección de método de pago y descuento */}
-      {modalPagoAbierto && cart.length > 0 && (
-        <div
-          onClick={() => {
-            if (!procesando) {
-              setModalPagoAbierto(false);
-              resetearDescuento();
-            }
-          }}
-          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="payno-card w-full max-w-md rounded-[28px] p-6 space-y-5 bg-white/95 shadow-xl"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-slate-500">
-                  {totalItems} ítem(s) en el ticket
-                </p>
-                <h3 className="text-lg font-bold text-[#1c273a]">
-                  Selecciona método de pago
-                </h3>
-              </div>
-              <button
-                type="button"
-                disabled={procesando}
-                onClick={() => {
-                  setModalPagoAbierto(false);
-                  resetearDescuento();
-                }}
-                className="w-9 h-9 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition disabled:opacity-40"
-                title="Cerrar"
-              >
-                <X className="w-4 h-4" strokeWidth={1.6} />
-              </button>
-            </div>
-
-            {/* Descuento opcional con checkbox */}
-            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
-              <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
-                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#1c273a]">
-                  <input
-                    type="checkbox"
-                    checked={aplicarDescuento}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setAplicarDescuento(checked);
-                      if (!checked) setMontoDescuentoInput("");
-                    }}
-                    className="w-4 h-4 rounded accent-[#2f4364] cursor-pointer"
-                  />
-                  Aplicar descuento
-                </span>
-                {descuentoAplicado > 0 && (
-                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                    -S/ {descuentoAplicado.toFixed(2)}
-                  </span>
-                )}
-              </label>
-
-              {aplicarDescuento && (
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-slate-500">
-                    Monto de descuento (S/)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max={subtotal}
-                    placeholder="0.00"
-                    value={montoDescuentoInput}
-                    onChange={(e) => setMontoDescuentoInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-                  />
-                  {descuentoSolicitado > subtotal && (
-                    <p className="text-[11px] text-amber-700">
-                      El descuento se limitará al subtotal (S/{" "}
-                      {subtotal.toFixed(2)}).
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Resumen de subtotal, descuento y total final */}
-            <div className="rounded-2xl bg-slate-50 border border-slate-200/70 p-4 space-y-1.5">
-              {descuentoAplicado > 0 && (
-                <>
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>Subtotal</span>
-                    <span>S/ {subtotal.toFixed(2)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs font-medium text-emerald-700">
-                    <span>Descuento</span>
-                    <span>-S/ {descuentoAplicado.toFixed(2)}</span>
-                  </div>
-                </>
-              )}
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-xs font-medium text-slate-500">
-                  Total a cobrar
-                </span>
-                <span className="text-2xl font-bold text-[#1c273a]">
-                  S/ {totalFinal.toFixed(2)}
-                </span>
-              </div>
-            </div>
-
-            {/* Ícono arriba y texto debajo */}
-            <div className="grid grid-cols-3 gap-2">
-              {METODOS_PAGO.map((m) => {
-                const activo = metodoPago === m.id;
-
-                return (
-                  <button
-                    type="button"
-                    key={m.id}
-                    onClick={() => setMetodoPago(m.id)}
-                    className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition ${
-                      activo
-                        ? "bg-[#2f4364] text-white border-[#2f4364] shadow-sm font-semibold"
-                        : "bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50 font-medium"
-                    }`}
-                  >
-                    <IconoMetodoPago metodo={m.id} className="w-6 h-6" />
-                    <span className="text-[11px] leading-tight truncate w-full text-center">
-                      {m.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={procesando}
-                onClick={() => {
-                  setModalPagoAbierto(false);
-                  resetearDescuento();
-                }}
-                className="flex-1 py-3 rounded-full border border-slate-200 text-slate-600 font-semibold text-sm hover:bg-slate-50 transition disabled:opacity-40"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={procesando}
-                onClick={finalizarVenta}
-                className="payno-btn-primary flex-1 py-3 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
-              >
-                <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
-                {procesando ? "Cobrando..." : "Confirmar Cobro"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

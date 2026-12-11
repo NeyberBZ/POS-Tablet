@@ -5,6 +5,7 @@ import { guardarDatoLocal, leerDatoLocal } from "../lib/offlineDb";
 import { sincronizarColaOffline } from "../lib/syncOffline";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
 import {
   ReceiptText,
   LogOut,
@@ -164,12 +165,25 @@ export default function VentasView() {
 
     const confirmacion = await Swal.fire({
       title: "¿Eliminar esta venta?",
-      html: `<p style="font-size:13px;color:#334155">Se eliminará la venta por <b>S/ ${Number(venta.total || 0).toFixed(2)}</b> y se repondrá el stock.</p>`,
+      html: `<p class="text-xs text-slate-600 leading-relaxed">Se eliminará la venta por <strong class="text-[#1c273a]">S/ ${Number(venta.total || 0).toFixed(2)}</strong> y se repondrá el stock.</p>`,
       icon: "warning",
       showCancelButton: true,
       confirmButtonText: "Sí, eliminar",
       cancelButtonText: "Cancelar",
-      confirmButtonColor: "#dc2626",
+      reverseButtons: true,
+      buttonsStyling: false,
+      customClass: {
+        container: "z-[9999]",
+        popup:
+          "rounded-[28px] bg-white/95 backdrop-blur-md border border-white shadow-xl p-6 max-w-sm w-full text-[#1c273a]",
+        title: "text-base font-bold text-[#1c273a] p-0",
+        htmlContainer: "m-0 mt-2 p-0",
+        actions: "flex items-center justify-end gap-2 mt-5 w-full",
+        confirmButton:
+          "px-4 py-2.5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition active:scale-95 cursor-pointer",
+        cancelButton:
+          "px-4 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition active:scale-95 cursor-pointer",
+      },
     });
 
     if (!confirmacion.isConfirmed) return;

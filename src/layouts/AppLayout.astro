@@ -66,14 +66,14 @@ const { title, activeTab } = Astro.props;
       window.addEventListener('storage', actualizarItemsNav);
     </script>
   </head>
-  <body class="min-h-screen pb-28 md:pb-10 md:pl-28 select-none">
+  <body class="min-h-screen pb-28 md:pb-10 md:pl-28 select-none fondo-degradado">
     <main class="max-w-5xl mx-auto px-4 pt-5 pb-6">
       <slot />
     </main>
 
     <!-- Dock Flotante Inferior (Móvil) / Lateral (Tablet+) -->
     <nav class="fixed bottom-4 left-4 right-4 md:top-6 md:bottom-6 md:left-4 md:right-auto md:w-20 z-50">
-      <div class="payno-card rounded-full md:rounded-[32px] px-3 py-2 md:py-5 md:px-2 flex md:flex-col items-center justify-around md:justify-between h-16 md:h-full max-w-md mx-auto">
+      <div class="payno-card rounded-full md:rounded-4xl px-3 py-2 md:py-5 md:px-2 flex md:flex-col items-center justify-around md:justify-between h-16 md:h-full max-w-md mx-auto">
 
         <a
           href="/caja"
@@ -102,11 +102,9 @@ const { title, activeTab } = Astro.props;
         <a
           href="/"
           aria-label="Nueva Venta"
-          class="payno-btn-primary w-13 h-13 -mt-5 md:mt-0 rounded-full flex items-center justify-center active:scale-95 transition shrink-0"
+          class="payno-btn-primary relative z-10 w-13 h-13 md:mt-0 rounded-full flex items-center justify-center active:scale-95 transition shrink-0"
         >
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-            <path d="M12 5v14M5 12h14"/>
-          </svg>
+          <svg class="w-6 h-6 pointer-events-none" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><path d="M16 10a4 4 0 0 1-8 0M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg>
         </a>
 
         <a
@@ -136,6 +134,11 @@ const { title, activeTab } = Astro.props;
       </div>
     </nav>
 
-    <Toaster client:load position="top-center" richColors />
+    <Toaster
+      client:load
+      position="top-center"
+      richColors
+      className="z-[9999]"
+    />
   </body>
 </html>
