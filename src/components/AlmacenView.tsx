@@ -3,6 +3,8 @@ import { supabase } from "../lib/supabase";
 import { subirFotoProducto } from "../lib/upload";
 import { cerrarSesion } from "../lib/auth";
 import { toast } from "sonner";
+import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
 import {
   Camera,
   PackagePlus,
@@ -11,6 +13,8 @@ import {
   Image as ImageIcon,
   LogOut,
   Tag,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 
 interface Producto {
@@ -33,6 +37,19 @@ interface Categoria {
 const ALMACEN_CACHE_KEY = "almacen_productos_cache";
 const POS_CACHE_KEY = "pos_productos_cache";
 const STOCK_CACHE_KEY = "stock_productos_cache";
+
+const SWAL_ALMACEN_CUSTOM_CLASS = {
+  container: "z-[9999]",
+  popup:
+    "rounded-[28px] bg-white/95 backdrop-blur-md border border-white shadow-xl p-6 max-w-sm w-full text-[#1c273a]",
+  title: "text-base font-bold text-[#1c273a] p-0",
+  htmlContainer: "m-0 mt-2 p-0 text-xs text-slate-600",
+  actions: "flex items-center justify-end gap-2 mt-5 w-full",
+  confirmButton:
+    "px-4 py-2.5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition active:scale-95 cursor-pointer",
+  cancelButton:
+    "px-4 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition active:scale-95 cursor-pointer",
+};
 
 export default function AlmacenView() {
   const [productos, setProductos] = useState<Producto[]>(() => {
@@ -63,6 +80,19 @@ export default function AlmacenView() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [subiendo, setSubiendo] = useState(false);
 
+  // Estado editar producto
+  const [prodEditando, setProdEditando] = useState<Producto | null>(null);
+  const [editSku, setEditSku] = useState("");
+  const [editNombre, setEditNombre] = useState("");
+  const [editCategoria, setEditCategoria] = useState("General");
+  const [editPrecioVenta, setEditPrecioVenta] = useState("");
+  const [editCosto, setEditCosto] = useState("");
+  const [editStockMinimo, setEditStockMinimo] = useState("5");
+  const [editArchivoFoto, setEditArchivoFoto] = useState<File | null>(null);
+  const [editPreviewUrl, setEditPreviewUrl] = useState<string | null>(null);
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
+  const [eliminandoId, setEliminandoId] = useState<string | null>(null);
+
   // Estado entrada rápida
   const [prodEntrada, setProdEntrada] = useState<Producto | null>(null);
   const [cantEntrada, setCantEntrada] = useState("");
@@ -79,6 +109,21 @@ export default function AlmacenView() {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
+    };
+  }, [editPreviewUrl]);
+
+  function persistirLista(lista: Producto[]) {
+    setProductos(lista);
+    try {
+      sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(lista));
+      sessionStorage.removeItem(POS_CACHE_KEY);
+      sessionStorage.removeItem(STOCK_CACHE_KEY);
+    } catch {}
+  }
 
   async function cargarCategorias() {
     try {
@@ -114,7 +159,9 @@ export default function AlmacenView() {
 
     if (data) {
       setProductos(data);
-      sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(data));
+      try {
+        sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(data));
+      } catch {}
     }
   }
 
@@ -129,6 +176,26 @@ export default function AlmacenView() {
     setArchivoFoto(null);
     setPreviewUrl(null);
     setMostrarForm(false);
+  }
+
+  function iniciarEdicion(prod: Producto) {
+    setProdEntrada(null);
+    setMostrarForm(false);
+    setProdEditando(prod);
+    setEditSku(prod.sku ?? "");
+    setEditNombre(prod.nombre);
+    setEditCategoria(prod.categoria || "General");
+    setEditPrecioVenta(String(prod.precio_venta ?? ""));
+    setEditCosto(String(prod.costo ?? "0"));
+    setEditStockMinimo(String(prod.stock_minimo ?? "5"));
+    setEditArchivoFoto(null);
+    setEditPreviewUrl(null);
+  }
+
+  function cancelarEdicion() {
+    setProdEditando(null);
+    setEditArchivoFoto(null);
+    setEditPreviewUrl(null);
   }
 
   async function crearProducto(e: React.FormEvent) {
@@ -168,12 +235,11 @@ export default function AlmacenView() {
         const actualizados = [...productos, nuevo].sort((a, b) =>
           a.nombre.localeCompare(b.nombre),
         );
-        setProductos(actualizados);
-        sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(actualizados));
+        persistirLista(actualizados);
+      } else {
+        await cargarProductos();
       }
 
-      sessionStorage.removeItem(POS_CACHE_KEY);
-      sessionStorage.removeItem(STOCK_CACHE_KEY);
       limpiarFormulario();
       toast.success(`Producto agregado en categoría "${categoriaFinal}".`);
     } catch (err) {
@@ -183,6 +249,111 @@ export default function AlmacenView() {
       );
     } finally {
       setSubiendo(false);
+    }
+  }
+
+  async function actualizarProducto(e: React.FormEvent) {
+    e.preventDefault();
+    if (
+      !prodEditando ||
+      !editNombre.trim() ||
+      !editPrecioVenta ||
+      guardandoEdicion
+    )
+      return;
+
+    setGuardandoEdicion(true);
+    try {
+      let imagenFinal = prodEditando.imagen_url ?? null;
+      if (editArchivoFoto) {
+        imagenFinal = await subirFotoProducto(editArchivoFoto);
+      }
+
+      const skuLimpio = editSku.trim() || null;
+      const categoriaFinal = editCategoria.trim() || "General";
+      const precioNum = parseFloat(editPrecioVenta);
+      const costoNum = parseFloat(editCosto) || 0;
+      const minimoNum = parseInt(editStockMinimo, 10) || 5;
+
+      const { error } = await supabase
+        .from("productos")
+        .update({
+          sku: skuLimpio,
+          nombre: editNombre.trim(),
+          categoria: categoriaFinal,
+          precio_venta: precioNum,
+          costo: costoNum,
+          stock_minimo: minimoNum,
+          imagen_url: imagenFinal,
+        })
+        .eq("id", prodEditando.id);
+
+      if (error) throw error;
+
+      const actualizados = productos
+        .map((p) =>
+          p.id === prodEditando.id
+            ? {
+                ...p,
+                sku: skuLimpio,
+                nombre: editNombre.trim(),
+                categoria: categoriaFinal,
+                precio_venta: precioNum,
+                costo: costoNum,
+                stock_minimo: minimoNum,
+                imagen_url: imagenFinal,
+              }
+            : p,
+        )
+        .sort((a, b) => a.nombre.localeCompare(b.nombre));
+
+      persistirLista(actualizados);
+      cancelarEdicion();
+      toast.success("Producto actualizado.");
+    } catch (err) {
+      console.error(err);
+      toast.error("No se pudo actualizar el producto.");
+    } finally {
+      setGuardandoEdicion(false);
+    }
+  }
+
+  async function eliminarProducto(prod: Producto) {
+    if (eliminandoId) return;
+
+    const res = await Swal.fire({
+      title: "¿Eliminar producto?",
+      html: `<p class="text-xs text-slate-600 leading-relaxed">Se quitará <strong class="text-[#1c273a]">${prod.nombre}</strong> del catálogo activo.</p>`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar",
+      reverseButtons: true,
+      buttonsStyling: false,
+      customClass: SWAL_ALMACEN_CUSTOM_CLASS,
+    });
+
+    if (!res.isConfirmed) return;
+
+    setEliminandoId(prod.id);
+    try {
+      const { error } = await supabase
+        .from("productos")
+        .update({ activo: false })
+        .eq("id", prod.id);
+
+      if (error) throw error;
+
+      const actualizados = productos.filter((p) => p.id !== prod.id);
+      persistirLista(actualizados);
+      if (prodEditando?.id === prod.id) cancelarEdicion();
+      if (prodEntrada?.id === prod.id) setProdEntrada(null);
+      toast.success("Producto eliminado.");
+    } catch (err) {
+      console.error(err);
+      toast.error("No se pudo eliminar el producto.");
+    } finally {
+      setEliminandoId(null);
     }
   }
 
@@ -217,11 +388,7 @@ export default function AlmacenView() {
           : p,
       );
 
-      setProductos(actualizados);
-      sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(actualizados));
-      sessionStorage.removeItem(POS_CACHE_KEY);
-      sessionStorage.removeItem(STOCK_CACHE_KEY);
-
+      persistirLista(actualizados);
       setProdEntrada(null);
       setCantEntrada("");
       toast.success("Ingreso de mercadería registrado.");
@@ -287,7 +454,11 @@ export default function AlmacenView() {
 
           <button
             type="button"
-            onClick={() => setMostrarForm(!mostrarForm)}
+            onClick={() => {
+              cancelarEdicion();
+              setProdEntrada(null);
+              setMostrarForm(!mostrarForm);
+            }}
             className="payno-btn-primary px-4 py-2.5 rounded-full font-semibold text-xs flex items-center gap-1.5 active:scale-95 transition"
           >
             <Plus className="w-4 h-4" />
@@ -452,6 +623,122 @@ export default function AlmacenView() {
         </form>
       )}
 
+      {/* Formulario Editar Producto */}
+      {prodEditando && (
+        <form
+          onSubmit={actualizarProducto}
+          className="payno-card rounded-[28px] p-5 space-y-4"
+        >
+          <h2 className="font-bold text-sm text-[#1c273a] flex items-center gap-2">
+            <Pencil className="w-4 h-4 text-[#2f4364]" strokeWidth={1.6} />
+            Editar Producto: {prodEditando.nombre}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              placeholder="SKU / Código"
+              value={editSku}
+              onChange={(e) => setEditSku(e.target.value)}
+              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            />
+            <input
+              type="text"
+              placeholder="Nombre del producto *"
+              required
+              value={editNombre}
+              onChange={(e) => setEditNombre(e.target.value)}
+              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            />
+            <select
+              aria-label="Categoría"
+              value={editCategoria}
+              onChange={(e) => setEditCategoria(e.target.value)}
+              className="p-3 bg-white/85 border border-white rounded-2xl text-sm font-medium text-[#1c273a] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            >
+              {categorias.map((cat) => (
+                <option key={cat.id} value={cat.nombre}>
+                  {cat.nombre}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              placeholder="Precio de Venta (S/) *"
+              required
+              value={editPrecioVenta}
+              onChange={(e) => setEditPrecioVenta(e.target.value)}
+              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            />
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              placeholder="Costo unitario (S/)"
+              value={editCosto}
+              onChange={(e) => setEditCosto(e.target.value)}
+              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            />
+            <input
+              type="number"
+              min="0"
+              placeholder="Stock mínimo (alerta)"
+              value={editStockMinimo}
+              onChange={(e) => setEditStockMinimo(e.target.value)}
+              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            />
+          </div>
+
+          <div className="flex items-center gap-3 pt-1">
+            <label className="cursor-pointer px-4 py-2.5 bg-white/90 hover:bg-white border border-slate-200/70 rounded-full text-xs font-semibold text-[#1c273a] shadow-sm transition">
+              <span className="inline-flex items-center gap-2">
+                <Camera className="w-4 h-4 text-[#2f4364]" strokeWidth={1.5} />
+                Cambiar Foto
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setEditArchivoFoto(file);
+                    setEditPreviewUrl(URL.createObjectURL(file));
+                  }
+                }}
+              />
+            </label>
+            {(editPreviewUrl || prodEditando.imagen_url) && (
+              <img
+                src={editPreviewUrl || prodEditando.imagen_url || ""}
+                alt="Vista previa"
+                className="w-12 h-12 rounded-2xl object-cover border border-white shadow-sm"
+              />
+            )}
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <button
+              type="submit"
+              disabled={guardandoEdicion}
+              className="payno-btn-primary flex-1 py-3 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+            >
+              {guardandoEdicion ? "Actualizando..." : "Guardar Cambios"}
+            </button>
+            <button
+              type="button"
+              disabled={guardandoEdicion}
+              onClick={cancelarEdicion}
+              className="px-5 py-3 bg-white/80 text-slate-600 font-semibold text-sm rounded-full border border-slate-200/60"
+            >
+              Cancelar
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Panel Entrada de Mercadería */}
       {prodEntrada && (
         <form
@@ -547,8 +834,8 @@ export default function AlmacenView() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="text-right">
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <div className="text-right mr-0.5">
                 <span className="block text-[10px] text-slate-400 uppercase font-medium">
                   Stock
                 </span>
@@ -559,10 +846,27 @@ export default function AlmacenView() {
               <button
                 type="button"
                 onClick={() => setProdEntrada(prod)}
-                className="w-10 h-10 rounded-full bg-white/90 border border-slate-200/70 text-[#2f4364] flex items-center justify-center active:scale-95 transition shadow-sm"
+                className="w-9 h-9 rounded-full bg-white/90 border border-slate-200/70 text-[#2f4364] flex items-center justify-center active:scale-95 transition shadow-sm"
                 title="Ingresar mercadería"
               >
-                <ArrowDownCircle className="w-5 h-5" />
+                <ArrowDownCircle className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => iniciarEdicion(prod)}
+                className="w-9 h-9 rounded-full bg-white/90 border border-slate-200/70 text-slate-600 hover:text-[#1c273a] flex items-center justify-center active:scale-95 transition shadow-sm"
+                title="Editar producto"
+              >
+                <Pencil className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+              <button
+                type="button"
+                disabled={eliminandoId === prod.id}
+                onClick={() => eliminarProducto(prod)}
+                className="w-9 h-9 rounded-full bg-white/90 border border-rose-200/80 text-rose-600 hover:bg-rose-50 flex items-center justify-center active:scale-95 transition shadow-sm disabled:opacity-40"
+                title="Eliminar producto"
+              >
+                <Trash2 className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
           </div>

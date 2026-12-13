@@ -698,12 +698,12 @@ export default function PosView() {
   if (pasoCobro && cart.length > 0) {
     return (
       <div className="min-h-[calc(100dvh-7rem)] w-full flex items-center justify-center px-2 py-4">
-        <div className="payno-card w-full max-w-2xl rounded-[28px] p-5 sm:p-6 space-y-5">
+        <div className="payno-card w-full max-w-2xl rounded-[32px] p-5 sm:p-6 space-y-5 bg-white/80 backdrop-blur-xl border border-white/90 shadow-lg">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/60">
             <div>
-              <p className="text-xs text-slate-500">
-                {totalItems} ítem(s) en el ticket
-              </p>
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200/70 text-[11px] font-semibold text-[#2f4364] mb-1">
+                {totalItems} ítem(s) en ticket
+              </span>
               <h2 className="text-lg font-bold text-[#1c273a]">Cobrar Venta</h2>
             </div>
 
@@ -714,21 +714,21 @@ export default function PosView() {
                 setPasoCobro(false);
                 resetearCobroExtra();
               }}
-              className="payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:text-[#1c273a] inline-flex items-center gap-1.5 transition disabled:opacity-40"
+              className="px-3.5 py-1.5 rounded-full bg-white/90 hover:bg-white border border-slate-200/70 text-xs font-semibold text-slate-600 hover:text-[#1c273a] inline-flex items-center gap-1.5 transition disabled:opacity-40 shadow-2xs"
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
               Volver
             </button>
           </div>
 
-          <div className="grid grid-cols-12 gap-3 items-stretch">
-            {/* Izquierda: Monto total + Descuento + Pago mixto (2 métodos cualquiera) */}
-            <div className="col-span-9 rounded-2xl bg-white/80 border border-white p-4 flex flex-col justify-between gap-3">
+          <div className="grid grid-cols-12 gap-3.5 items-stretch">
+            {/* Izquierda: Monto total + Descuento + Pago mixto */}
+            <div className="col-span-9 rounded-[26px] bg-white/85 border border-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-2xs">
               <div className="space-y-1">
                 <span className="block text-xs font-medium text-slate-500">
-                  Monto total
+                  Monto total a cobrar
                 </span>
-                <span className="block text-3xl font-bold tracking-tight text-[#1c273a]">
+                <span className="block text-3xl sm:text-4xl font-semibold tracking-tight text-[#1c273a]">
                   S/ {totalFinal.toFixed(2)}
                 </span>
                 {descuentoAplicado > 0 && (
@@ -736,7 +736,7 @@ export default function PosView() {
                     <span className="text-slate-400 line-through">
                       S/ {subtotal.toFixed(2)}
                     </span>
-                    <span className="font-semibold text-emerald-700">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
                       -S/ {descuentoAplicado.toFixed(2)}
                     </span>
                   </div>
@@ -771,7 +771,7 @@ export default function PosView() {
                       placeholder="Monto descuento (S/)"
                       value={montoDescuentoInput}
                       onChange={(e) => setMontoDescuentoInput(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                      className="w-full px-3.5 py-2 bg-white border border-slate-200/80 rounded-2xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
                     />
                     {descuentoSolicitado > subtotal && (
                       <p className="text-[11px] text-amber-700">
@@ -782,7 +782,7 @@ export default function PosView() {
                 )}
               </div>
 
-              {/* Pago dividido en 2 métodos (billeteras / efectivo / tarjeta) */}
+              {/* Pago dividido en 2 métodos */}
               <div className="pt-3 border-t border-slate-200/60 space-y-2">
                 <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
                   <span className="flex items-center gap-2 text-xs font-semibold text-[#1c273a]">
@@ -814,7 +814,7 @@ export default function PosView() {
                         onChange={(e) =>
                           setMetodoPagoDos(e.target.value as MetodoPago)
                         }
-                        className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                        className="w-full px-3 py-2 bg-white border border-slate-200/80 rounded-2xl text-xs font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
                       >
                         {METODOS_PAGO.filter((m) => m.id !== metodoPago).map(
                           (m) => (
@@ -841,11 +841,11 @@ export default function PosView() {
                         onChange={(e) =>
                           setMontoSegundoMetodoInput(e.target.value)
                         }
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+                        className="w-full px-3.5 py-2 bg-white border border-slate-200/80 rounded-2xl text-sm font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
                       />
                     </div>
 
-                    <div className="rounded-xl bg-slate-100/90 px-3 py-2 text-[11px] space-y-1">
+                    <div className="rounded-2xl bg-slate-100/85 px-3.5 py-2.5 text-[11px] space-y-1">
                       <div className="flex justify-between text-slate-600">
                         <span>
                           {obtenerEtiquetaMetodo(metodoPago)} (1.er método):
@@ -869,8 +869,8 @@ export default function PosView() {
               </div>
             </div>
 
-            {/* Derecha: Métodos de pago (ícono arriba y texto debajo) */}
-            <div className="col-span-3 rounded-2xl bg-slate-200/50 p-2 grid grid-cols-1 gap-1.5 content-start">
+            {/* Derecha: Métodos de pago */}
+            <div className="col-span-3 rounded-[26px] bg-white/60 border border-white/80 p-2 grid grid-cols-1 gap-1.5 content-start">
               {METODOS_PAGO.map((m) => {
                 const activo = metodoPago === m.id;
 
@@ -880,13 +880,13 @@ export default function PosView() {
                     key={m.id}
                     title={m.label}
                     onClick={() => seleccionarPrimerMetodo(m.id)}
-                    className={`py-2.5 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition ${
+                    className={`py-2.5 px-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1 transition ${
                       activo
-                        ? "bg-white text-[#1c273a] border-white shadow-sm font-semibold"
-                        : "bg-white/60 text-slate-600 border-transparent hover:bg-white/85 font-medium"
+                        ? "bg-[#1c273a] text-white border-[#1c273a] shadow-xs font-semibold"
+                        : "bg-white/80 text-slate-600 border-white hover:bg-white font-medium"
                     }`}
                   >
-                    <IconoMetodoPago metodo={m.id} className="w-8 h-8" />
+                    <IconoMetodoPago metodo={m.id} className="w-7 h-7" />
                     <span className="text-[10px] leading-tight truncate w-full text-center">
                       {m.label}
                     </span>
@@ -902,7 +902,7 @@ export default function PosView() {
             onClick={finalizarVenta}
             className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
           >
-            <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+            <CheckCircle2 className="w-4 h-4" strokeWidth={1.6} />
             {procesando ? "Procesando..." : "Confirmar Cobro"}
           </button>
         </div>
@@ -912,27 +912,29 @@ export default function PosView() {
 
   return (
     <div className="space-y-5">
-      {/* Header estilo Payno */}
+      {/* Header limpio con chips tipo cápsula */}
       <div className="flex items-center justify-between gap-2">
         <div>
-          <p className="text-xs text-slate-500">Punto de Venta</p>
-          <h1 className="text-xl font-bold text-[#1c273a]">Nueva Venta</h1>
+          <p className="text-xs font-medium text-slate-500">Punto de Venta</p>
+          <h1 className="text-xl font-bold tracking-tight text-[#1c273a]">
+            Nueva Venta
+          </h1>
         </div>
 
         <div className="flex items-center gap-2">
           {modoOffline && (
-            <span className="payno-card px-3 py-1.5 rounded-full text-xs font-semibold text-amber-700 flex items-center gap-1.5">
-              <WifiOff className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span className="px-3 py-1.5 rounded-full bg-amber-50/90 border border-amber-200/80 text-xs font-semibold text-amber-700 flex items-center gap-1.5 shadow-2xs">
+              <WifiOff className="w-3.5 h-3.5" strokeWidth={1.6} />
               Offline
             </span>
           )}
 
           <a
             href="/gastos"
-            className="payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#2f4364] flex items-center gap-1.5 active:scale-95 transition"
+            className="px-3.5 py-1.5 rounded-full bg-white/80 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
             title="Registrar gasto"
           >
-            <Receipt className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <Receipt className="w-3.5 h-3.5" strokeWidth={1.6} />
             <span>Gastos</span>
           </a>
 
@@ -940,7 +942,7 @@ export default function PosView() {
             <a
               href="/caja"
               data-admin-only="true"
-              className={`payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 rounded-full bg-white/85 border border-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs ${
                 sesion ? "text-emerald-700" : "text-amber-700"
               }`}
             >
@@ -956,24 +958,24 @@ export default function PosView() {
           <button
             type="button"
             onClick={cerrarSesion}
-            className="payno-card w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shrink-0"
+            className="w-9 h-9 rounded-full bg-white/80 hover:bg-white border border-white flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shrink-0 shadow-2xs"
             title="Bloquear POS"
           >
-            <LogOut className="w-4 h-4" strokeWidth={1.5} />
+            <LogOut className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       </div>
 
       {!cargandoCaja && !sesion && (
-        <div className="payno-card rounded-[22px] p-3.5 border-amber-200/80 bg-amber-50/70 text-amber-800 text-xs font-medium flex items-center justify-between gap-3">
+        <div className="rounded-[24px] p-3.5 border border-amber-200/80 bg-amber-50/85 backdrop-blur-md text-amber-800 text-xs font-medium flex items-center justify-between gap-3 shadow-2xs">
           <span className="inline-flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
             La caja está cerrada. Ábrela para continuar.
           </span>
           <a
             href="/caja"
             data-admin-only="true"
-            className="px-3 py-1.5 rounded-full bg-amber-600 text-white font-semibold shrink-0"
+            className="px-3.5 py-1.5 rounded-full bg-[#1c273a] text-white font-semibold shrink-0"
           >
             Ir a Caja
           </a>
@@ -986,14 +988,14 @@ export default function PosView() {
           <div className="relative">
             <Search
               className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2"
-              strokeWidth={1.5}
+              strokeWidth={1.6}
             />
             <input
               type="text"
               placeholder="Buscar producto o SKU..."
               value={busqueda}
               onChange={(e) => manejarBusqueda(e.target.value)}
-              className="w-full pl-11 pr-4 py-3.5 rounded-full bg-white/85 border border-white shadow-sm text-sm text-[#1c273a] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              className="w-full pl-11 pr-4 py-3.5 rounded-full bg-white/85 backdrop-blur-md border border-white shadow-xs text-sm text-[#1c273a] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
             />
           </div>
 
@@ -1013,14 +1015,14 @@ export default function PosView() {
                   type="button"
                   disabled={sinStock}
                   onClick={() => agregarAlCarrito(prod)}
-                  className={`payno-card rounded-3xl p-2 text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
+                  className={`rounded-[26px] p-2.5 bg-white/80 hover:bg-white/95 backdrop-blur-md border border-white/90 shadow-xs text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
                     sinStock
                       ? "opacity-55 cursor-not-allowed"
                       : "active:scale-[0.97]"
                   }`}
                 >
                   {enCarrito > 0 && (
-                    <span className="payno-btn-primary absolute top-2 right-2 w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center z-10">
+                    <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-[#1c273a] text-white text-[11px] font-bold flex items-center justify-center z-10 shadow-xs">
                       {enCarrito}
                     </span>
                   )}
@@ -1060,16 +1062,16 @@ export default function PosView() {
                       {prod.nombre}
                     </span>
                     <div className="flex justify-between items-center pt-0.5">
-                      <span className="text-sm font-bold text-[#2f4364]">
+                      <span className="text-sm font-bold text-[#1c273a]">
                         S/ {Number(prod.precio_venta).toFixed(2)}
                       </span>
                       <span
                         className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                           sinStock
-                            ? "bg-red-100 text-red-700"
+                            ? "bg-rose-50 text-rose-700"
                             : stockRestante <= 5
-                              ? "bg-amber-100/90 text-amber-700"
-                              : "bg-slate-100 text-slate-500"
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-slate-100/90 text-slate-600"
                         }`}
                       >
                         {sinStock ? "Agotado" : stockRestante}
@@ -1081,7 +1083,7 @@ export default function PosView() {
             })}
 
             {filtrados.length === 0 && (
-              <div className="col-span-full payno-card rounded-3xl p-8 text-center text-slate-400 text-sm">
+              <div className="col-span-full rounded-[28px] bg-white/75 backdrop-blur-md border border-white p-8 text-center text-slate-400 text-sm">
                 {q
                   ? "No se encontraron productos."
                   : "No hay productos disponibles para mostrar."}
@@ -1091,11 +1093,11 @@ export default function PosView() {
         </div>
 
         {/* Ticket Actual */}
-        <div className="payno-card rounded-[28px] p-5 flex flex-col gap-4 sticky top-5">
+        <div className="rounded-[30px] bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-5 flex flex-col gap-4 sticky top-5">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200/60">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-full bg-[#2f4364]/10 text-[#2f4364] flex items-center justify-center">
-                <ShoppingCart className="w-4 h-4" strokeWidth={1.5} />
+              <div className="w-9 h-9 rounded-full bg-white border border-slate-200/70 text-[#2f4364] flex items-center justify-center shadow-2xs">
+                <ShoppingCart className="w-4 h-4" strokeWidth={1.6} />
               </div>
               <div>
                 <h2 className="font-bold text-sm text-[#1c273a]">
@@ -1110,10 +1112,10 @@ export default function PosView() {
               <button
                 type="button"
                 onClick={vaciarTicket}
-                className="p-2 rounded-full text-slate-400 hover:text-red-500 hover:bg-red-50 transition"
+                className="w-8 h-8 rounded-full bg-white/80 text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition"
                 title="Vaciar ticket"
               >
-                <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                <Trash2 className="w-4 h-4" strokeWidth={1.6} />
               </button>
             )}
           </div>
@@ -1138,13 +1140,13 @@ export default function PosView() {
                       {(Number(item.precio_venta) * item.cantidad).toFixed(2)}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-white/80 rounded-full p-1 border border-slate-200/60">
+                  <div className="flex items-center gap-1.5 bg-white rounded-full p-1 border border-slate-200/70 shadow-2xs">
                     <button
                       type="button"
                       onClick={() => cambiarCantidad(item.id, -1)}
                       className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-90 transition"
                     >
-                      <Minus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <Minus className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
                     <span className="w-5 text-center font-bold text-xs text-[#1c273a]">
                       {item.cantidad}
@@ -1154,7 +1156,7 @@ export default function PosView() {
                       onClick={() => cambiarCantidad(item.id, 1)}
                       className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-90 transition"
                     >
-                      <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
                   </div>
                 </div>
@@ -1168,7 +1170,7 @@ export default function PosView() {
                 <span className="text-xs font-medium text-slate-500">
                   Total a cobrar
                 </span>
-                <span className="text-3xl font-light tracking-tight text-[#1c273a]">
+                <span className="text-3xl font-semibold tracking-tight text-[#1c273a]">
                   S/ {subtotal.toFixed(2)}
                 </span>
               </div>
@@ -1179,7 +1181,7 @@ export default function PosView() {
                 onClick={abrirSeccionCobro}
                 className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-40"
               >
-                <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+                <CheckCircle2 className="w-4 h-4" strokeWidth={1.6} />
                 {procesando ? "Procesando..." : "Cobrar Venta"}
               </button>
             </div>

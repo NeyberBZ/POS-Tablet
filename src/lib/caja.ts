@@ -41,3 +41,23 @@ export async function sincronizarCajaActiva(): Promise<SesionCaja | null> {
   setCajaCache(data);
   return data;
 }
+
+export function obtenerClaveFechaLocal(
+  isoOrDate?: string | Date | null,
+): string {
+  const d = isoOrDate ? new Date(isoOrDate) : new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  const anio = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, "0");
+  const dia = String(d.getDate()).padStart(2, "0");
+  return `${anio}-${mes}-${dia}`;
+}
+
+export function esSesionDelMismoDia(
+  fechaApertura?: string | Date | null,
+): boolean {
+  if (!fechaApertura) return false;
+  return (
+    obtenerClaveFechaLocal(fechaApertura) === obtenerClaveFechaLocal(new Date())
+  );
+}

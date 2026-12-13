@@ -38,8 +38,8 @@ const { title, activeTab } = Astro.props;
         }
         const path = window.location.pathname.replace(/\/+$/, '') || '/';
         if (
-          user.rol === 'cajero' && 
-          path !== '/' && 
+          user.rol === 'cajero' &&
+          path !== '/' &&
           path !== '/ventas' &&
           path !== '/gastos'
         ) {
@@ -71,63 +71,114 @@ const { title, activeTab } = Astro.props;
       <slot />
     </main>
 
-    <!-- Dock Flotante Inferior (Móvil) / Lateral (Tablet+) -->
-    <nav class="fixed bottom-4 left-4 right-4 md:top-6 md:bottom-6 md:left-4 md:right-auto md:w-20 z-50">
-      <div class="payno-card rounded-full md:rounded-4xl px-3 py-2 md:py-5 md:px-2 flex md:flex-col items-center justify-around md:justify-between h-16 md:h-full max-w-md mx-auto">
+    <!-- Dock Flotante Centrado Inferior (Móvil) / Lateral (Tablet+) -->
+    <!-- Dock Flotante Centrado Inferior (Móvil) / Lateral (Tablet+) -->
+    <nav class="fixed bottom-4 inset-x-0 flex justify-center px-4 md:inset-x-auto md:top-6 md:bottom-6 md:left-4 md:px-0 md:w-20 md:items-center z-50 pointer-events-none">
+      <div class="pointer-events-auto w-fit md:w-full md:h-full bg-white/80 backdrop-blur-xl border border-white/90 shadow-[0_12px_32px_-12px_rgba(28,39,58,0.18)] rounded-full md:rounded-4xl px-3.5 py-2 md:py-5 md:px-2 flex md:flex-col items-center justify-center gap-2.5 sm:gap-3 md:justify-between">
 
         <a
           href="/caja"
           data-admin-only="true"
-          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'caja' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+            activeTab === 'caja' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
+          }`}
         >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-            <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
-            <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
-          </svg>
+          <span
+            class={`w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 ${
+              activeTab === 'caja'
+                ? 'bg-[#1c273a] text-white shadow-sm'
+                : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
+            }`}
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+              <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+            </svg>
+          </span>
           <span>Caja</span>
         </a>
 
         <a
           href="/ventas"
-          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'ventas' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+            activeTab === 'ventas' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
+          }`}
         >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
-            <path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>
-          </svg>
+          <span
+            class={`w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 ${
+              activeTab === 'ventas'
+                ? 'bg-[#1c273a] text-white shadow-sm'
+                : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
+            }`}
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+              <path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>
+            </svg>
+          </span>
           <span>Ventas</span>
         </a>
 
-        <!-- Botón Central Elevado (+) -> Punto de Venta -->
+        <!-- Botón Central con resplandor coral/durazno -> Punto de Venta -->
         <a
           href="/"
           aria-label="Nueva Venta"
-          class="payno-btn-primary relative z-10 w-13 h-13 md:mt-0 rounded-full flex items-center justify-center active:scale-95 transition shrink-0"
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-semibold transition shrink-0 ${
+            activeTab === 'pos' ? 'text-[#1c273a]' : 'text-slate-500 hover:text-[#1c273a]'
+          }`}
         >
-          <svg class="w-6 h-6 pointer-events-none" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24"><path d="M16 10a4 4 0 0 1-8 0M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg>
+          <span
+            style="background: radial-gradient(circle at 35% 30%, #fff0e6 0%, #ffd8c2 55%, #f7be9e 100%);"
+            class={`relative z-10 w-11 h-11 rounded-full flex items-center justify-center text-[#1c273a] shadow-[0_6px_18px_-4px_rgba(242,166,126,0.75)] border border-white/90 active:scale-95 transition ${
+              activeTab === 'pos' ? 'ring-2 ring-[#1c273a]/25' : ''
+            }`}
+          >
+            <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24"><path d="M16 10a4 4 0 0 1-8 0M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg>
+          </span>
+          <span>POS</span>
         </a>
 
         <a
           href="/almacen"
           data-admin-only="true"
-          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'almacen' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+            activeTab === 'almacen' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
+          }`}
         >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
-            <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
-          </svg>
+          <span
+            class={`w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 ${
+              activeTab === 'almacen'
+                ? 'bg-[#1c273a] text-white shadow-sm'
+                : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
+            }`}
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+              <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
+            </svg>
+          </span>
           <span>Almacén</span>
         </a>
 
         <a
           href="/gastos"
-          class={`flex flex-col items-center gap-0.5 text-[11px] font-medium transition ${activeTab === 'gastos' ? 'text-[#2f4364] font-semibold' : 'text-slate-400 hover:text-slate-600'}`}
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+            activeTab === 'gastos' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
+          }`}
         >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-            <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/>
-            <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/>
-            <path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>
-          </svg>
+          <span
+            class={`w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 ${
+              activeTab === 'gastos'
+                ? 'bg-[#1c273a] text-white shadow-sm'
+                : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
+            }`}
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/>
+              <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/>
+              <path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>
+            </svg>
+          </span>
           <span>Gastos</span>
         </a>
 
