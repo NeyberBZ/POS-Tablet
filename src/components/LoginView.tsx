@@ -14,6 +14,16 @@ interface EmpleadoLogin {
 const MIN_PIN = 4;
 const MAX_PIN = 6;
 const EMPLEADOS_CACHE_KEY = "pos_empleados_login_cache";
+const DIGITOS_BASE = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+function barajarDigitos(): string[] {
+  const copia = [...DIGITOS_BASE];
+  for (let i = copia.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copia[i], copia[j]] = [copia[j], copia[i]];
+  }
+  return copia;
+}
 
 export default function LoginView() {
   const [empleados, setEmpleados] = useState<EmpleadoLogin[]>(() => {
@@ -30,6 +40,9 @@ export default function LoginView() {
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [verificando, setVerificando] = useState(false);
+  const [teclasAleatorias, setTeclasAleatorias] = useState<string[]>(() =>
+    barajarDigitos(),
+  );
 
   useEffect(() => {
     let cancelado = false;
@@ -75,6 +88,7 @@ export default function LoginView() {
     setEmail(emp.email);
     setPin("");
     setError("");
+    setTeclasAleatorias(barajarDigitos());
   };
 
   const agregarDigito = (digito: string) => {
@@ -114,6 +128,7 @@ export default function LoginView() {
       if (!data) {
         setError("Correo o PIN incorrectos.");
         setPin("");
+        setTeclasAleatorias(barajarDigitos());
         return;
       }
 
@@ -123,6 +138,7 @@ export default function LoginView() {
       console.error(err);
       setError("Error de conexión. Intenta nuevamente.");
       setPin("");
+      setTeclasAleatorias(barajarDigitos());
     } finally {
       setVerificando(false);
     }
@@ -143,10 +159,11 @@ export default function LoginView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [pin, email, verificando]);
 
-  const teclas = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+  const teclas = teclasAleatorias.slice(0, 9);
+  const teclaInferior = teclasAleatorias[9] ?? "0";
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
+    <div className="min-h-screen flex items-center justify-center px-3 py-2.5 sm:p-4 overflow-y-auto">
       <div className="payno-card w-full max-w-sm rounded-4xl p-6 sm:p-7 space-y-5">
         {/* Encabezado */}
         <div className="text-center space-y-2">
@@ -258,7 +275,7 @@ export default function LoginView() {
           )}
         </div>
 
-        {/* Teclado numérico tipo Android */}
+        {/* Teclado numérico tipo Android con números aleatorios */}
         <div className="grid grid-cols-3 gap-3.5 max-w-65 mx-auto pt-1">
           {teclas.map((num) => (
             <button
@@ -283,14 +300,14 @@ export default function LoginView() {
             <Delete className="w-5 h-5" strokeWidth={1.5} />
           </button>
 
-          {/* Tecla 0 */}
+          {/* Tecla numérica aleatoria inferior */}
           <button
             type="button"
-            onClick={() => agregarDigito("0")}
+            onClick={() => agregarDigito(teclaInferior)}
             disabled={verificando}
             className="h-16 w-16 mx-auto rounded-full bg-white/85 hover:bg-white border border-white shadow-sm text-2xl font-light text-[#1c273a] flex items-center justify-center active:scale-90 transition"
           >
-            0
+            {teclaInferior}
           </button>
 
           {/* Botón Confirmar (Check) */}
