@@ -14,6 +14,12 @@ import {
   obtenerEtiquetaMetodo,
   type MetodoPago,
 } from "../lib/metodosPago";
+import {
+  CLAVE_EDITAR_TOTAL,
+  leerEditarTotalCache,
+  guardarEditarTotalCache,
+  obtenerEstadoEditarTotal,
+} from "../lib/configPos";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -100,6 +106,15 @@ function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
   return porNombre || porSku;
 }
 
+function parsearMontoDecimal(valor: string): number {
+  const limpio = valor
+    .replace(",", ".")
+    .replace(/[^0-9.]/g, "")
+    .trim();
+  const num = parseFloat(limpio);
+  return Number.isNaN(num) ? NaN : num;
+}
+
 export async function consultarProductosOffline(
   terminoBusqueda = "",
 ): Promise<ProductoVenta[]> {
@@ -148,6 +163,13 @@ export default function PosView() {
   const [pasoCobro, setPasoCobro] = useState(false);
   const [aplicarDescuento, setAplicarDescuento] = useState(false);
   const [montoDescuentoInput, setMontoDescuentoInput] = useState("");
+
+  // Configuración global de edición de monto total (activa por defecto cuando el admin la habilita)
+  const [permitirEditarTotal, setPermitirEditarTotal] = useState<boolean>(() =>
+    leerEditarTotalCache(),
+  );
+  const [montoTotalEditadoInput, setMontoTotalEditadoInput] = useState("");
+
   const [procesando, setProcesando] = useState(false);
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
@@ -168,6 +190,7 @@ export default function PosView() {
   const resetearCobroExtra = () => {
     setAplicarDescuento(false);
     setMontoDescuentoInput("");
+    setMontoTotalEditadoInput("");
     setPagoDividido(false);
     setMontoSegundoMetodoInput("");
   };
@@ -219,7 +242,16 @@ export default function PosView() {
 
       await sincronizarColaOffline();
 
-      const { data, error } = await supabase.rpc("obtener_datos_pos");
+      const [{ data, error }, flagEditarTotal] = await Promise.all([
+        supabase.rpc("obtener_datos_pos"),
+        obtenerEstadoEditarTotal(),
+      ]);
+
+      setPermitirEditarTotal(flagEditarTotal);
+      if (!flagEditarTotal) {
+        setMontoTotalEditadoInput("");
+      }
+
       if (error || !data) throw error || new Error("RPC_ERROR");
 
       setSesion(data.caja);
@@ -242,6 +274,8 @@ export default function PosView() {
       console.error("Error al sincronizar POS:", err);
       const sinRed = typeof navigator !== "undefined" && !navigator.onLine;
       if (sinRed) setModoOffline(true);
+
+      setPermitirEditarTotal(leerEditarTotalCache());
 
       const localProds = await consultarProductosOffline(busqueda);
       if (localProds.length > 0) {
@@ -266,10 +300,20 @@ export default function PosView() {
 
     const onOnline = () => sincronizarPos();
     const onOffline = () => setModoOffline(true);
+    const onConfigChange = (e: Event) => {
+      const activo = Boolean(
+        (e as CustomEvent<{ activo?: boolean }>).detail?.activo,
+      );
+      setPermitirEditarTotal(activo);
+      if (!activo) {
+        setMontoTotalEditadoInput("");
+      }
+    };
 
     window.addEventListener("pos:sync-offline", onOnline);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("pos:config-editar-total", onConfigChange);
 
     const canalStock = supabase
       .channel("pos-stock-realtime")
@@ -345,11 +389,32 @@ export default function PosView() {
       )
       .subscribe();
 
+    const canalConfig = supabase
+      .channel("pos-config-realtime")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "configuracion_pos",
+          filter: `clave=eq.${CLAVE_EDITAR_TOTAL}`,
+        },
+        (payload) => {
+          const nuevo = payload.new as { valor_bool?: boolean };
+          if (typeof nuevo?.valor_bool === "boolean") {
+            guardarEditarTotalCache(nuevo.valor_bool);
+          }
+        },
+      )
+      .subscribe();
+
     return () => {
       window.removeEventListener("pos:sync-offline", onOnline);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pos:config-editar-total", onConfigChange);
       supabase.removeChannel(canalStock);
+      supabase.removeChannel(canalConfig);
     };
   }, []);
 
@@ -453,7 +518,21 @@ export default function PosView() {
     ? Math.max(0, parseFloat(montoDescuentoInput) || 0)
     : 0;
   const descuentoAplicado = Math.min(subtotal, descuentoSolicitado);
-  const totalFinal = Math.max(0, subtotal - descuentoAplicado);
+  const baseConDescuento = Math.max(0, subtotal - descuentoAplicado);
+
+  const montoEditadoNum = parsearMontoDecimal(montoTotalEditadoInput);
+  const tieneMontoEditado =
+    permitirEditarTotal &&
+    !Number.isNaN(montoEditadoNum) &&
+    montoEditadoNum >= 0 &&
+    Math.abs(montoEditadoNum - baseConDescuento) >= 0.005;
+
+  const totalFinal =
+    permitirEditarTotal &&
+    !Number.isNaN(montoEditadoNum) &&
+    montoEditadoNum >= 0
+      ? Number(montoEditadoNum.toFixed(2))
+      : baseConDescuento;
 
   const segundoMetodoEfectivo: MetodoPago =
     metodoPagoDos === metodoPago ? elegirOtroMetodo(metodoPago) : metodoPagoDos;
@@ -488,7 +567,14 @@ export default function PosView() {
       }
     }
 
+    const subtotalInicial = cart.reduce(
+      (acc, item) => acc + Number(item.precio_venta) * item.cantidad,
+      0,
+    );
     resetearCobroExtra();
+    if (permitirEditarTotal) {
+      setMontoTotalEditadoInput(subtotalInicial.toFixed(2));
+    }
     setPasoCobro(true);
   };
 
@@ -498,6 +584,14 @@ export default function PosView() {
       return;
     }
     if (cart.length === 0 || procesando) return;
+
+    if (
+      permitirEditarTotal &&
+      (Number.isNaN(montoEditadoNum) || montoEditadoNum < 0)
+    ) {
+      toast.warning("Ingresa un monto total válido para cobrar.");
+      return;
+    }
 
     for (const item of cart) {
       const prodRef = productos.find((p) => p.id === item.id);
@@ -527,6 +621,7 @@ export default function PosView() {
     const itemsCobrados = totalItems;
     const metodoCobrado = etiquetaMetodo;
 
+    // Los precios unitarios de cada producto se mantienen intactos
     const detallesPayload = cart.map((item) => ({
       producto_id: item.id,
       nombre: item.nombre,
@@ -606,9 +701,10 @@ export default function PosView() {
         descuentoCobrado > 0
           ? ` (Desc. -S/ ${descuentoCobrado.toFixed(2)})`
           : "";
+      const textoTotalEditado = tieneMontoEditado ? " · Total editado" : "";
 
       toast.success(
-        `Venta agregada · ${itemsCobrados} ítem(s) · ${metodoCobrado}${textoDescuento}: S/ ${totalCobrado.toFixed(2)}`,
+        `Venta agregada · ${itemsCobrados} ítem(s) · ${metodoCobrado}${textoDescuento}${textoTotalEditado}: S/ ${totalCobrado.toFixed(2)}`,
       );
 
       await Swal.fire({
@@ -616,6 +712,10 @@ export default function PosView() {
         html: `<p class="text-xs text-slate-600">Método: <strong class="text-[#1c273a]">${metodoCobrado}</strong> · ${itemsCobrados} ítem(s)${
           descuentoCobrado > 0
             ? `<br/>Descuento: <strong class="text-emerald-700">-S/ ${descuentoCobrado.toFixed(2)}</strong>`
+            : ""
+        }${
+          tieneMontoEditado
+            ? `<br/><span class="text-[#2f4364] font-medium">Monto total editado manualmente</span>`
             : ""
         }</p><p class="text-2xl font-bold text-emerald-600 mt-2">S/ ${totalCobrado.toFixed(2)}</p>`,
         icon: "success",
@@ -722,23 +822,68 @@ export default function PosView() {
           </div>
 
           <div className="grid grid-cols-12 gap-3.5 items-stretch">
-            {/* Izquierda: Monto total + Descuento + Pago mixto */}
+            {/* Izquierda: Monto total (editable por defecto si admin habilitó) + Descuento + Pago mixto */}
             <div className="col-span-9 rounded-[26px] bg-white/85 border border-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-2xs">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-500">
                   Monto total a cobrar
                 </span>
-                <span className="block text-3xl sm:text-4xl font-semibold tracking-tight text-[#1c273a]">
-                  S/ {totalFinal.toFixed(2)}
-                </span>
-                {descuentoAplicado > 0 && (
-                  <div className="flex items-center justify-between text-xs pt-1">
+
+                {permitirEditarTotal ? (
+                  <div className="space-y-1">
+                    <div className="flex items-baseline gap-1.5 rounded-2xl bg-white px-3.5 py-2 border border-[#3B5277]/40 focus-within:ring-2 focus-within:ring-[#3B5277]/30 shadow-2xs">
+                      <span className="text-xl sm:text-2xl font-semibold text-slate-400 select-none">
+                        S/
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label="Monto total editable"
+                        placeholder={baseConDescuento.toFixed(2)}
+                        value={montoTotalEditadoInput}
+                        onChange={(e) => {
+                          const val = e.target.value.replace(/[^0-9.,]/g, "");
+                          setMontoTotalEditadoInput(val);
+                        }}
+                        onBlur={() => {
+                          const parsed = parsearMontoDecimal(
+                            montoTotalEditadoInput,
+                          );
+                          if (!Number.isNaN(parsed) && parsed >= 0) {
+                            setMontoTotalEditadoInput(parsed.toFixed(2));
+                          }
+                        }}
+                        className="w-full bg-transparent text-3xl sm:text-4xl font-semibold tracking-tight text-[#1c273a] focus:outline-none"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Los precios unitarios de los productos se mantienen sin
+                      cambios.
+                    </p>
+                  </div>
+                ) : (
+                  <span className="block text-3xl sm:text-4xl font-semibold tracking-tight text-[#1c273a]">
+                    S/ {totalFinal.toFixed(2)}
+                  </span>
+                )}
+
+                {(descuentoAplicado > 0 || tieneMontoEditado) && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1">
                     <span className="text-slate-400 line-through">
-                      S/ {subtotal.toFixed(2)}
+                      Catálogo: S/ {subtotal.toFixed(2)}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
-                      -S/ {descuentoAplicado.toFixed(2)}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {descuentoAplicado > 0 && !tieneMontoEditado && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
+                          -S/ {descuentoAplicado.toFixed(2)}
+                        </span>
+                      )}
+                      {tieneMontoEditado && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-[#2f4364] font-semibold">
+                          Total editado
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

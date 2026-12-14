@@ -79,7 +79,7 @@ const { title, activeTab } = Astro.props;
         <a
           href="/caja"
           data-admin-only="true"
-          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[11px] font-medium transition shrink-0 ${
             activeTab === 'caja' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
@@ -90,17 +90,14 @@ const { title, activeTab } = Astro.props;
                 : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
             }`}
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-              <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
-              <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
-            </svg>
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" class="w-5 h-5" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
           </span>
           <span>Caja</span>
         </a>
 
         <a
           href="/ventas"
-          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[11px] font-medium transition shrink-0 ${
             activeTab === 'ventas' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
@@ -111,10 +108,7 @@ const { title, activeTab } = Astro.props;
                 : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
             }`}
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-              <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
-              <path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>
-            </svg>
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" class="w-5 h-5" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Zm10 6H8m8 4H8m5 4H8"/></svg>
           </span>
           <span>Ventas</span>
         </a>
@@ -123,7 +117,7 @@ const { title, activeTab } = Astro.props;
         <a
           href="/"
           aria-label="Nueva Venta"
-          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-semibold transition shrink-0 ${
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[11px] font-semibold transition shrink-0 ${
             activeTab === 'pos' ? 'text-[#1c273a]' : 'text-slate-500 hover:text-[#1c273a]'
           }`}
         >
@@ -133,7 +127,7 @@ const { title, activeTab } = Astro.props;
               activeTab === 'pos' ? 'ring-2 ring-[#1c273a]/25' : ''
             }`}
           >
-            <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" viewBox="0 0 24 24"><path d="M16 10a4 4 0 0 1-8 0M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg>
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" class="w-6 h-6 pointer-events-none" viewBox="0 0 24 24"><path d="M16 10a4 4 0 0 1-8 0M3.103 6.034h17.794"/><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"/></svg>
           </span>
           <span>POS</span>
         </a>
@@ -141,7 +135,7 @@ const { title, activeTab } = Astro.props;
         <a
           href="/almacen"
           data-admin-only="true"
-          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[11px] font-medium transition shrink-0 ${
             activeTab === 'almacen' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
@@ -152,17 +146,14 @@ const { title, activeTab } = Astro.props;
                 : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
             }`}
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
-              <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
-            </svg>
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" class="w-5 h-5" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
           </span>
           <span>Almacén</span>
         </a>
 
         <a
           href="/gastos"
-          class={`flex flex-col items-center justify-center text-center gap-1 text-[10px] font-medium transition shrink-0 ${
+          class={`flex flex-col items-center justify-center text-center gap-1 text-[11px] font-medium transition shrink-0 ${
             activeTab === 'gastos' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
@@ -173,11 +164,7 @@ const { title, activeTab } = Astro.props;
                 : 'bg-white/65 text-[#1c273a]/80 hover:bg-white'
             }`}
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-              <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/>
-              <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/>
-              <path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>
-            </svg>
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" class="w-5 h-5" viewBox="0 0 24 24"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
           </span>
           <span>Gastos</span>
         </a>

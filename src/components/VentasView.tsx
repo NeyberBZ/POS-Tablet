@@ -286,16 +286,16 @@ export default function VentasView() {
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-sm text-[#1c273a]">
-                  +S/ {totalVenta.toFixed(2)}
+                <span className="font-black text-lg text-[#1c273a]">
+                  S/ {totalVenta.toFixed(2)}
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200/70 text-[11px] font-medium capitalize text-slate-600">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200/70 text-xs font-medium capitalize text-slate-600">
                   {iconoPago(v.metodo_pago)}
                   {v.metodo_pago.replace("_", "/")}
                 </span>
                 {descuento > 0 && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-[11px] font-semibold text-emerald-700">
-                    Desc. -S/ {descuento.toFixed(2)}
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-xs font-semibold text-emerald-700">
+                    Dsc. -S/ {descuento.toFixed(2)}
                   </span>
                 )}
               </div>
@@ -307,7 +307,7 @@ export default function VentasView() {
                 {v.id}
               </p>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 mt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 font-bold text-sm text-slate-500 mt-0.5">
                 <span>
                   {fecha.toLocaleTimeString([], {
                     hour: "2-digit",
@@ -359,13 +359,13 @@ export default function VentasView() {
               detalles.map((d) => (
                 <div
                   key={d.id}
-                  className="flex justify-between text-xs text-slate-600"
+                  className="flex justify-between text-sm text-slate-600"
                 >
                   <span>
                     <strong className="text-[#1c273a]">{d.cantidad}x</strong>{" "}
                     {d.productos?.nombre || "Producto eliminado"}
                   </span>
-                  <span className="font-semibold text-[#1c273a]">
+                  <span className="font-bold text-[#1c273a]">
                     S/ {(d.cantidad * Number(d.precio_unitario)).toFixed(2)}
                   </span>
                 </div>
@@ -373,7 +373,7 @@ export default function VentasView() {
             )}
 
             {descuento > 0 && (
-              <div className="pt-2 mt-2 border-t border-slate-200/60 space-y-1 text-xs">
+              <div className="pt-2 mt-2 border-t border-slate-200/60 space-y-1 text-sm">
                 <div className="flex justify-between text-slate-500">
                   <span>Subtotal</span>
                   <span>S/ {subtotalEstimado.toFixed(2)}</span>

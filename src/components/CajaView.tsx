@@ -8,6 +8,10 @@ import {
   encolarOperacionOffline,
 } from "../lib/offlineDb";
 import { sincronizarColaOffline } from "../lib/syncOffline";
+import {
+  obtenerEstadoEditarTotal,
+  actualizarEstadoEditarTotal,
+} from "../lib/configPos";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -20,6 +24,7 @@ import {
   Boxes,
   Receipt,
   PlusCircle,
+  Warehouse,
   Users,
   Wallet,
 } from "lucide-react";
@@ -198,6 +203,8 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
 
 export default function CajaView() {
   const usuario = getUsuarioActual();
+  const esAdmin = usuario?.rol === "admin";
+
   const [sesion, setSesion] = useState<SesionCajaExtendida | null>(() =>
     getCajaCache(),
   );
@@ -214,6 +221,35 @@ export default function CajaView() {
   const [montoInicial, setMontoInicial] = useState("");
   const [montoReal, setMontoReal] = useState("");
   const [procesando, setProcesando] = useState(false);
+
+  const [permitirEditarTotal, setPermitirEditarTotal] = useState(false);
+  const [guardandoConfigTotal, setGuardandoConfigTotal] = useState(false);
+
+  async function cargarConfiguracionAdmin() {
+    if (!esAdmin) return;
+    const activo = await obtenerEstadoEditarTotal();
+    setPermitirEditarTotal(activo);
+  }
+
+  async function toggleEditarTotalGlobal() {
+    if (!esAdmin || guardandoConfigTotal) return;
+    const nuevoValor = !permitirEditarTotal;
+    setGuardandoConfigTotal(true);
+    try {
+      const guardado = await actualizarEstadoEditarTotal(nuevoValor);
+      setPermitirEditarTotal(guardado);
+      toast.success(
+        guardado
+          ? "Edición de monto total activada para todos los usuarios."
+          : "Edición de monto total desactivada para todos los usuarios.",
+      );
+    } catch (err) {
+      console.error(err);
+      toast.error("No se pudo actualizar la configuración global.");
+    } finally {
+      setGuardandoConfigTotal(false);
+    }
+  }
 
   async function limpiarSesionVencida(
     cajaVencida: SesionCajaExtendida,
@@ -258,7 +294,10 @@ export default function CajaView() {
       if (!online) throw new Error("OFFLINE");
       await sincronizarColaOffline();
 
-      const { data, error } = await supabase.rpc("obtener_resumen_caja");
+      const [{ data, error }] = await Promise.all([
+        supabase.rpc("obtener_resumen_caja"),
+        cargarConfiguracionAdmin(),
+      ]);
 
       let cajaActiva: SesionCajaExtendida | null = null;
       let nuevoResumen: ResumenCaja = RESUMEN_INICIAL;
@@ -579,7 +618,7 @@ export default function CajaView() {
 
         <form
           onSubmit={abrirCaja}
-          className="rounded-[32px] bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-4"
+          className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-4"
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-white border border-slate-200/70 text-[#2f4364] flex items-center justify-center shadow-2xs">
@@ -613,6 +652,38 @@ export default function CajaView() {
             {procesando ? "Abriendo..." : "Abrir Turno de Caja"}
           </button>
         </form>
+
+        {esAdmin && (
+          <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#1c273a]">
+                Editar monto total en cobro
+              </p>
+              <p className="text-xs text-slate-400">
+                {permitirEditarTotal
+                  ? "Activo para todos · No altera precios unitarios"
+                  : "Desactivado para todos los usuarios"}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={guardandoConfigTotal}
+              onClick={toggleEditarTotalGlobal}
+              className={`px-4 py-2 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition disabled:opacity-40 ${
+                permitirEditarTotal
+                  ? "bg-[#1c273a] text-white shadow-2xs"
+                  : "bg-white border border-slate-200/80 text-slate-600 hover:text-[#1c273a]"
+              }`}
+            >
+              {guardandoConfigTotal
+                ? "Guardando..."
+                : permitirEditarTotal
+                  ? "Activado"
+                  : "Desactivado"}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -684,7 +755,7 @@ export default function CajaView() {
       </div>
 
       {/* Tarjeta Principal de Balance + Barra Comparativa */}
-      <div className="rounded-[32px] bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-5">
+      <div className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5 text-slate-500 text-xs font-medium">
             <span className="w-8 h-8 rounded-full bg-white border border-slate-200/70 text-[#2f4364] flex items-center justify-center shadow-2xs">
@@ -713,7 +784,7 @@ export default function CajaView() {
           <p className="text-4xl font-semibold tracking-tight text-[#1c273a]">
             S/ {esperadoEfectivo.toFixed(2)}
           </p>
-          <span className="px-3 py-1 rounded-full bg-indigo-50/90 text-[#2f4364] text-[11px] font-semibold">
+          <span className="px-3 py-1 rounded-full bg-blue-200/90 text-blue-900 text-sm font-semibold">
             Total ventas: S/ {totalVentasTurno.toFixed(2)}
           </span>
         </div>
@@ -721,18 +792,18 @@ export default function CajaView() {
         {/* Mini tarjetas métricas estilo dashboard */}
         <div className="grid grid-cols-2 gap-2.5">
           <div className="rounded-2xl bg-white/90 border border-white p-3.5">
-            <span className="block text-[11px] text-slate-400 font-medium">
+            <span className="block text-xs text-slate-400 font-medium">
               Base inicial
             </span>
-            <span className="block text-base font-bold text-[#1c273a] mt-0.5">
+            <span className="block text-xl font-bold text-green-900 mt-0.5">
               S/ {Number(sesion.monto_inicial).toFixed(2)}
             </span>
           </div>
           <div className="rounded-2xl bg-white/90 border border-white p-3.5">
-            <span className="block text-[11px] text-slate-400 font-medium">
-              Cobros digitales / POS
+            <span className="block text-xs text-slate-400 font-medium">
+              Pagos digitales
             </span>
-            <span className="block text-base font-bold text-[#2f4364] mt-0.5">
+            <span className="block text-xl font-bold text-indigo-700 mt-0.5">
               S/ {totalNoEfectivo.toFixed(2)}
             </span>
           </div>
@@ -747,7 +818,7 @@ export default function CajaView() {
           <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
             <div
               style={{ width: `${porcentajeNeto}%` }}
-              className="h-full bg-gradient-to-r from-[#4f6d9a] to-[#2f4364] rounded-full transition-all"
+              className="h-full bg-linear-to-r from-[#4f6d9a] to-[#2f4364] rounded-full transition-all"
             />
           </div>
         </div>
@@ -758,12 +829,12 @@ export default function CajaView() {
         <h2 className="text-sm font-bold text-[#1c273a] px-1">
           Acciones Rápidas
         </h2>
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 text-center">
+        <div className="grid grid-cols-6 sm:grid-cols-5 gap-2.5 text-center">
           {[
             { label: "Vender", href: "/", icon: ShoppingCart },
             { label: "Stock", href: "/stock", icon: Boxes },
             { label: "Gasto", href: "/gastos", icon: Receipt },
-            { label: "Almacén", href: "/almacen", icon: PlusCircle },
+            { label: "Almacén", href: "/almacen", icon: Warehouse },
             { label: "Usuarios", href: "/usuarios", icon: Users },
           ].map((item) => {
             const Icono = item.icon;
@@ -785,6 +856,39 @@ export default function CajaView() {
           })}
         </div>
       </div>
+
+      {/* Permiso global para administrador */}
+      {esAdmin && (
+        <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#1c273a]">
+              Editar monto total en cobro
+            </p>
+            <p className="text-xs text-slate-400">
+              {permitirEditarTotal
+                ? "Activo para todos · No altera precios unitarios"
+                : "Desactivado para todos los usuarios"}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={guardandoConfigTotal}
+            onClick={toggleEditarTotalGlobal}
+            className={`px-4 py-2 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition disabled:opacity-40 ${
+              permitirEditarTotal
+                ? "bg-[#1c273a] text-white shadow-2xs"
+                : "bg-white border border-slate-200/80 text-slate-600 hover:text-[#1c273a]"
+            }`}
+          >
+            {guardandoConfigTotal
+              ? "Guardando..."
+              : permitirEditarTotal
+                ? "Activado"
+                : "Desactivado"}
+          </button>
+        </div>
+      )}
 
       {/* Resumen del Turno */}
       <div className="space-y-2.5">
