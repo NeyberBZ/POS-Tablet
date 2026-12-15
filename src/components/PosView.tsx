@@ -24,6 +24,7 @@ import {
   guardarMostrarPrecioCache,
   obtenerEstadoMostrarPrecio,
 } from "../lib/configPos";
+import { useInstalarPwa } from "../lib/useInstalarPwa";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -43,6 +44,7 @@ import {
   ArrowLeft,
   ShieldCheck,
   ShieldAlert,
+  Download,
 } from "lucide-react";
 
 export type { MetodoPago };
@@ -166,6 +168,8 @@ export async function consultarProductosOffline(
 }
 
 export default function PosView() {
+  const { puedeInstalar, instalando, instalarApp } = useInstalarPwa();
+
   const [productos, setProductos] = useState<ProductoVenta[]>(() => {
     try {
       const raw = sessionStorage.getItem(PRODS_CACHE_KEY);
@@ -825,7 +829,6 @@ export default function PosView() {
     const itemsCobrados = totalItems;
     const metodoCobrado = etiquetaMetodo;
 
-    // Los precios unitarios de cada producto se mantienen intactos
     const detallesPayload = cart.map((item) => ({
       producto_id: item.id,
       nombre: item.nombre,
@@ -1304,6 +1307,24 @@ export default function PosView() {
         </div>
 
         <div className="flex items-center gap-2">
+          {puedeInstalar && (
+            <button
+              type="button"
+              disabled={instalando}
+              onClick={async () => {
+                const resultado = await instalarApp();
+                if (resultado === "accepted") {
+                  toast.success("Instalando aplicación POS...");
+                }
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-[#1c273a] hover:bg-[#2f4364] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition shadow-2xs disabled:opacity-50"
+              title="Instalar aplicación"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={1.7} />
+              <span>{instalando ? "Instalando..." : "Instalar App"}</span>
+            </button>
+          )}
+
           {modoOffline && (
             <span className="px-3 py-1.5 rounded-full bg-amber-50/90 border border-amber-200/80 text-xs font-semibold text-amber-700 flex items-center gap-1.5 shadow-2xs">
               <WifiOff className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -1330,7 +1351,6 @@ export default function PosView() {
           {!cargandoCaja && (
             <a
               href="/caja"
-              data-admin-only="true"
               title={sesion ? "Caja Abierta" : "Abrir Caja"}
               aria-label={sesion ? "Caja Abierta" : "Abrir Caja"}
               className={`px-3.5 py-1.5 rounded-full bg-white/85 border border-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs ${
