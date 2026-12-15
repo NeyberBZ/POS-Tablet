@@ -33,7 +33,12 @@ export function rutaPermitidaParaRol(
 ): boolean {
   if (rol === "admin") return true;
   const limpia = pathname.replace(/\/+$/, "") || "/";
-  return limpia === "/" || limpia === "/ventas" || limpia === "/gastos";
+  return (
+    limpia === "/" ||
+    limpia === "/ventas" ||
+    limpia === "/gastos" ||
+    limpia === "/caja"
+  );
 }
 
 export function guardarSesion(user: UsuarioPOS) {

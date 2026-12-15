@@ -42,7 +42,8 @@ const ocultarMenu = activeTab === 'pos';
           user.rol === 'cajero' &&
           path !== '/' &&
           path !== '/ventas' &&
-          path !== '/gastos'
+          path !== '/gastos' &&
+          path !== '/caja'
         ) {
           window.location.replace('/');
         }
@@ -79,7 +80,6 @@ const ocultarMenu = activeTab === 'pos';
 
         <a
           href="/caja"
-          data-admin-only="true"
           class={`flex flex-col items-center justify-center text-center gap-1 text-[11px] font-medium transition shrink-0 ${
             activeTab === 'caja' ? 'text-[#1c273a] font-semibold' : 'text-slate-400 hover:text-slate-600'
           }`}

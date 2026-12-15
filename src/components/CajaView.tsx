@@ -14,6 +14,10 @@ import {
   obtenerEstadoMostrarPrecio,
   actualizarEstadoMostrarPrecio,
 } from "../lib/configPos";
+import {
+  compartirODescargarReporteTurno,
+  type FormatoReporteImagen,
+} from "../lib/reporteTurno";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -30,6 +34,8 @@ import {
   Wallet,
   History,
   X,
+  Share2,
+  AlertCircle,
 } from "lucide-react";
 
 interface SesionCajaExtendida extends SesionCaja {
@@ -250,6 +256,10 @@ export default function CajaView() {
   const [mostrarPrecioProducto, setMostrarPrecioProducto] = useState(true);
   const [guardandoConfigPrecio, setGuardandoConfigPrecio] = useState(false);
 
+  const [formatoReporte, setFormatoReporte] =
+    useState<FormatoReporteImagen>("webp");
+  const [exportandoReporte, setExportandoReporte] = useState(false);
+
   const [historialSesiones, setHistorialSesiones] = useState<
     SesionCajaExtendida[]
   >(() => {
@@ -401,7 +411,7 @@ export default function CajaView() {
       const [{ data, error }] = await Promise.all([
         supabase.rpc("obtener_resumen_caja"),
         cargarConfiguracionAdmin(),
-        cargarHistorialSesiones(),
+        esAdmin ? cargarHistorialSesiones() : Promise.resolve(),
       ]);
 
       let cajaActiva: SesionCajaExtendida | null = null;
@@ -511,7 +521,7 @@ export default function CajaView() {
 
   async function abrirCaja(e: React.FormEvent) {
     e.preventDefault();
-    if (procesando) return;
+    if (!esAdmin || procesando) return;
 
     const monto = parseFloat(montoInicial);
     if (isNaN(monto) || monto < 0) {
@@ -593,7 +603,7 @@ export default function CajaView() {
 
   async function cerrarCaja(e: React.FormEvent) {
     e.preventDefault();
-    if (!sesion || procesando) return;
+    if (!esAdmin || !sesion || procesando) return;
 
     if (!esSesionDelMismoDia(sesion.fecha_apertura)) {
       toast.warning(
@@ -696,12 +706,13 @@ export default function CajaView() {
   }
 
   const abrirHistorialModal = () => {
+    if (!esAdmin) return;
     setMostrarHistorial(true);
     cargarHistorialSesiones();
   };
 
   const renderHistorialModal = () =>
-    mostrarHistorial ? (
+    esAdmin && mostrarHistorial ? (
       <div
         className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
         onClick={() => setMostrarHistorial(false)}
@@ -713,7 +724,7 @@ export default function CajaView() {
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/70 shrink-0">
             <div>
               <p className="text-[11px] font-semibold text-[#2f4364]">
-                {esAdmin ? "Todas las sesiones" : "Mis sesiones de caja"}
+                Todas las sesiones
               </p>
               <h2 className="text-base font-bold text-[#1c273a]">
                 Historial de Aperturas y Cierres
@@ -736,7 +747,7 @@ export default function CajaView() {
               </p>
             ) : historialSesiones.length === 0 ? (
               <p className="text-center text-xs text-slate-400 py-8">
-                No hay sesiones de caja registradas para este usuario.
+                No hay sesiones de caja registradas aún.
               </p>
             ) : (
               historialSesiones.map((item) => {
@@ -898,18 +909,20 @@ export default function CajaView() {
           <div>
             <p className="text-xs font-medium text-slate-500">Turno diario</p>
             <h1 className="text-xl font-bold tracking-tight text-[#1c273a]">
-              Apertura de Caja
+              {esAdmin ? "Apertura de Caja" : "Caja del Día"}
             </h1>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={abrirHistorialModal}
-              className="px-3.5 py-2 rounded-full bg-white/85 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] inline-flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
-            >
-              <History className="w-3.5 h-3.5" strokeWidth={1.6} />
-              <span>Historial</span>
-            </button>
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={abrirHistorialModal}
+                className="px-3.5 py-2 rounded-full bg-white/85 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] inline-flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
+              >
+                <History className="w-3.5 h-3.5" strokeWidth={1.6} />
+                <span>Historial</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={cerrarSesion}
@@ -921,42 +934,52 @@ export default function CajaView() {
           </div>
         </div>
 
-        <form
-          onSubmit={abrirCaja}
-          className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-4"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-white border border-slate-200/70 text-[#2f4364] flex items-center justify-center shadow-2xs">
-              <Wallet className="w-4 h-4" strokeWidth={1.6} />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-[#1c273a]">
-                Iniciar turno de hoy
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                La caja se cierra automáticamente al cambiar de día
-              </p>
-            </div>
-          </div>
-
-          <input
-            type="number"
-            step="0.01"
-            min="0"
-            required
-            placeholder="Monto inicial en efectivo (S/)"
-            value={montoInicial}
-            onChange={(e) => setMontoInicial(e.target.value)}
-            className="w-full px-4 py-3.5 bg-white border border-slate-200/80 rounded-2xl text-lg font-semibold text-[#1c273a] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-          />
-          <button
-            type="submit"
-            disabled={procesando}
-            className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+        {esAdmin ? (
+          <form
+            onSubmit={abrirCaja}
+            className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-4"
           >
-            {procesando ? "Abriendo..." : "Abrir Turno de Caja"}
-          </button>
-        </form>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-white border border-slate-200/70 text-[#2f4364] flex items-center justify-center shadow-2xs">
+                <Wallet className="w-4 h-4" strokeWidth={1.6} />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-[#1c273a]">
+                  Iniciar turno de hoy
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  La caja se cierra automáticamente al cambiar de día
+                </p>
+              </div>
+            </div>
+
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              required
+              placeholder="Monto inicial en efectivo (S/)"
+              value={montoInicial}
+              onChange={(e) => setMontoInicial(e.target.value)}
+              className="w-full px-4 py-3.5 bg-white border border-slate-200/80 rounded-2xl text-lg font-semibold text-[#1c273a] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            />
+            <button
+              type="submit"
+              disabled={procesando}
+              className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+            >
+              {procesando ? "Abriendo..." : "Abrir Turno de Caja"}
+            </button>
+          </form>
+        ) : (
+          <div className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 flex items-center gap-3 text-xs text-slate-600">
+            <AlertCircle
+              className="w-4 h-4 text-amber-600 shrink-0"
+              strokeWidth={1.6}
+            />
+            <span>No hay una sesión de caja abierta en este momento.</span>
+          </div>
+        )}
 
         {renderControlesAdmin()}
         {renderHistorialModal()}
@@ -990,6 +1013,62 @@ export default function CajaView() {
   const tieneConteo = !isNaN(realNum);
   const diffPrevia = tieneConteo ? realNum - esperadoEfectivo : 0;
 
+  const accionesPermitidas = [
+    { label: "Vender", href: "/", icon: ShoppingCart, soloAdmin: false },
+    { label: "Stock", href: "/stock", icon: Boxes, soloAdmin: true },
+    { label: "Gasto", href: "/gastos", icon: Receipt, soloAdmin: false },
+    { label: "Almacén", href: "/almacen", icon: Warehouse, soloAdmin: true },
+    { label: "Usuarios", href: "/usuarios", icon: Users, soloAdmin: true },
+  ].filter((item) => esAdmin || !item.soloAdmin);
+
+  async function manejarExportarReporteTurno() {
+    if (!sesion || exportandoReporte) return;
+    setExportandoReporte(true);
+    try {
+      const estado = await compartirODescargarReporteTurno(
+        {
+          titulo: "Reporte de Turno",
+          usuarioNombre: usuario?.nombre || "Usuario",
+          usuarioRol: usuario?.rol || null,
+          sesionId: sesion.id,
+          fechaApertura: sesion.fecha_apertura,
+          montoInicial: Number(sesion.monto_inicial) || 0,
+          ventasEfectivo: resumen.ventasEfectivo,
+          ventasDigitales: totalNoEfectivo,
+          totalVentas: totalVentasTurno,
+          gastos: resumen.gastos,
+          esperadoEfectivo,
+          montoReal: esAdmin && tieneConteo ? realNum : null,
+          diferencia: esAdmin && tieneConteo ? diffPrevia : null,
+          desgloseMetodos: [
+            { etiqueta: "Efectivo", monto: resumen.ventasEfectivo },
+            { etiqueta: "Yape", monto: resumen.ventasYape },
+            { etiqueta: "Plin", monto: resumen.ventasPlin },
+            { etiqueta: "Tarjeta", monto: resumen.ventasTarjeta },
+            { etiqueta: "Dale", monto: resumen.ventasDale },
+            { etiqueta: "SIP", monto: resumen.ventasSip },
+            { etiqueta: "Otros pagos", monto: resumen.ventasOtros },
+          ],
+        },
+        formatoReporte,
+      );
+
+      toast.success(
+        estado === "compartido"
+          ? `Reporte compartido en ${formatoReporte.toUpperCase()}.`
+          : `Reporte descargado en formato .${formatoReporte === "jpeg" ? "jpg" : "webp"}.`,
+      );
+    } catch (err: unknown) {
+      const esAbort = err instanceof Error && err.name === "AbortError";
+      if (!esAbort) {
+        console.error(err);
+        toast.error("No se pudo generar o compartir el reporte.");
+      }
+    } finally {
+      setExportandoReporte(false);
+    }
+  }
+
   return (
     <div className="max-w-lg mx-auto space-y-5">
       {/* Header limpio */}
@@ -1015,15 +1094,17 @@ export default function CajaView() {
               Offline
             </span>
           )}
-          <button
-            type="button"
-            onClick={abrirHistorialModal}
-            className="px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
-            title="Historial de cajas"
-          >
-            <History className="w-3.5 h-3.5" strokeWidth={1.6} />
-            <span className="hidden sm:inline">Historial</span>
-          </button>
+          {esAdmin && (
+            <button
+              type="button"
+              onClick={abrirHistorialModal}
+              className="px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
+              title="Historial de cajas"
+            >
+              <History className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span className="hidden sm:inline">Historial</span>
+            </button>
+          )}
           <span className="px-3 py-1.5 rounded-full bg-white/85 border border-white text-xs font-semibold text-emerald-700 flex items-center gap-1.5 shadow-2xs">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             Abierta
@@ -1039,7 +1120,7 @@ export default function CajaView() {
         </div>
       </div>
 
-      {/* Tarjeta Principal de Balance + Barra Comparativa */}
+      {/* 1. Efectivo Esperado */}
       <div className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5 text-slate-500 text-xs font-medium">
@@ -1074,7 +1155,6 @@ export default function CajaView() {
           </span>
         </div>
 
-        {/* Mini tarjetas métricas estilo dashboard */}
         <div className="grid grid-cols-2 gap-2.5">
           <div className="rounded-2xl bg-white/90 border border-white p-3.5">
             <span className="block text-xs text-slate-400 font-medium">
@@ -1094,7 +1174,6 @@ export default function CajaView() {
           </div>
         </div>
 
-        {/* Barra comparativa Efectivo disponible vs Gastos */}
         <div className="space-y-1.5 pt-1">
           <div className="flex justify-between text-[11px] font-medium text-slate-500">
             <span>Efectivo neto ({porcentajeNeto}%)</span>
@@ -1109,25 +1188,62 @@ export default function CajaView() {
         </div>
       </div>
 
-      {/* Acciones Rápidas */}
+      {/* 2. Reporte de Turno */}
+      <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-[#1c273a]">
+            Reporte de turno (imagen)
+          </p>
+          <p className="text-xs text-slate-400">
+            Envía por WhatsApp, Telegram o descarga el resumen
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <select
+            aria-label="Formato de imagen del reporte"
+            value={formatoReporte}
+            onChange={(e) =>
+              setFormatoReporte(e.target.value as FormatoReporteImagen)
+            }
+            className="px-3 py-2 rounded-full bg-white border border-slate-200/80 text-xs font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+          >
+            <option value="webp">WEBP</option>
+            <option value="jpeg">JPEG</option>
+          </select>
+
+          <button
+            type="button"
+            disabled={exportandoReporte}
+            onClick={manejarExportarReporteTurno}
+            className="payno-btn-primary px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition disabled:opacity-40"
+          >
+            <Share2 className="w-3.5 h-3.5" strokeWidth={1.7} />
+            <span>
+              {exportandoReporte ? "Generando..." : "Compartir reporte"}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Acciones Rápidas (solo enlaces permitidos para el usuario) */}
       <div className="space-y-3">
         <h2 className="text-sm font-bold text-[#1c273a] px-1">
           Acciones Rápidas
         </h2>
-        <div className="grid grid-cols-6 sm:grid-cols-6 gap-2.5 text-center">
-          {[
-            { label: "Vender", href: "/", icon: ShoppingCart },
-            { label: "Stock", href: "/stock", icon: Boxes },
-            { label: "Gasto", href: "/gastos", icon: Receipt },
-            { label: "Almacén", href: "/almacen", icon: Warehouse },
-            { label: "Usuarios", href: "/usuarios", icon: Users },
-          ].map((item) => {
+        <div
+          className={`grid gap-2.5 text-center ${
+            accionesPermitidas.length <= 2
+              ? "grid-cols-5 max-w-xs mx-auto"
+              : "grid-cols-5 sm:grid-cols-5"
+          }`}
+        >
+          {accionesPermitidas.map((item) => {
             const Icono = item.icon;
             return (
               <a
                 key={item.label}
                 href={item.href}
-                data-admin-only={item.label === "Usuarios" ? "true" : undefined}
                 className="flex flex-col items-center gap-2 group"
               >
                 <div className="w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-white/85 hover:bg-white border border-white shadow-xs flex items-center justify-center text-[#1c273a] group-active:scale-95 transition">
@@ -1142,10 +1258,10 @@ export default function CajaView() {
         </div>
       </div>
 
-      {/* Permisos globales para administrador */}
+      {/* Controles exclusivos de administrador */}
       {renderControlesAdmin()}
 
-      {/* Resumen del Turno */}
+      {/* 4. Resumen del Turno */}
       <div className="space-y-2.5">
         <div className="flex justify-between items-center px-1">
           <h2 className="text-sm font-bold text-[#1c273a]">
@@ -1260,56 +1376,58 @@ export default function CajaView() {
         </div>
       </div>
 
-      {/* Cierre de Caja */}
-      <form
-        onSubmit={cerrarCaja}
-        className="rounded-[30px] bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-5 space-y-3"
-      >
-        <label className="block text-xs font-semibold text-[#1c273a]">
-          Conteo físico real para cerrar turno (S/)
-        </label>
-        <input
-          type="number"
-          step="0.01"
-          min="0"
-          required
-          placeholder="0.00"
-          value={montoReal}
-          onChange={(e) => setMontoReal(e.target.value)}
-          className="w-full px-4 py-3.5 bg-white border border-slate-200/80 rounded-2xl text-lg font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-        />
-
-        {tieneConteo && (
-          <div
-            className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex justify-between ${
-              Math.abs(diffPrevia) < 0.01
-                ? "bg-emerald-50 text-emerald-700"
-                : diffPrevia > 0
-                  ? "bg-blue-50 text-blue-700"
-                  : "bg-rose-50 text-rose-700"
-            }`}
-          >
-            <span>
-              {Math.abs(diffPrevia) < 0.01
-                ? "Cuadre exacto"
-                : diffPrevia > 0
-                  ? "Sobrante"
-                  : "Faltante"}
-            </span>
-            <span>
-              {diffPrevia > 0 ? "+" : ""}S/ {diffPrevia.toFixed(2)}
-            </span>
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={procesando}
-          className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+      {/* Cierre de Caja (solo administrador) */}
+      {esAdmin && (
+        <form
+          onSubmit={cerrarCaja}
+          className="rounded-[30px] bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-5 space-y-3"
         >
-          {procesando ? "Cerrando..." : "Cerrar y Cuadrar Caja"}
-        </button>
-      </form>
+          <label className="block text-xs font-semibold text-[#1c273a]">
+            Conteo físico real para cerrar turno (S/)
+          </label>
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            required
+            placeholder="0.00"
+            value={montoReal}
+            onChange={(e) => setMontoReal(e.target.value)}
+            className="w-full px-4 py-3.5 bg-white border border-slate-200/80 rounded-2xl text-lg font-semibold text-[#1c273a] focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+          />
+
+          {tieneConteo && (
+            <div
+              className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex justify-between ${
+                Math.abs(diffPrevia) < 0.01
+                  ? "bg-emerald-50 text-emerald-700"
+                  : diffPrevia > 0
+                    ? "bg-blue-50 text-blue-700"
+                    : "bg-rose-50 text-rose-700"
+              }`}
+            >
+              <span>
+                {Math.abs(diffPrevia) < 0.01
+                  ? "Cuadre exacto"
+                  : diffPrevia > 0
+                    ? "Sobrante"
+                    : "Faltante"}
+              </span>
+              <span>
+                {diffPrevia > 0 ? "+" : ""}S/ {diffPrevia.toFixed(2)}
+              </span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={procesando}
+            className="payno-btn-primary w-full py-3.5 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+          >
+            {procesando ? "Cerrando..." : "Cerrar y Cuadrar Caja"}
+          </button>
+        </form>
+      )}
 
       {renderHistorialModal()}
     </div>
