@@ -708,7 +708,7 @@ export default function CajaView() {
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-lg max-h-[85dvh] rounded-[32px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 flex flex-col gap-4"
+          className="w-full max-w-lg max-h-[85dvh] rounded-4xl bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 flex flex-col gap-4"
         >
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/70 shrink-0">
             <div>
@@ -1114,7 +1114,7 @@ export default function CajaView() {
         <h2 className="text-sm font-bold text-[#1c273a] px-1">
           Acciones Rápidas
         </h2>
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 text-center">
+        <div className="grid grid-cols-6 sm:grid-cols-6 gap-2.5 text-center">
           {[
             { label: "Vender", href: "/", icon: ShoppingCart },
             { label: "Stock", href: "/stock", icon: Boxes },

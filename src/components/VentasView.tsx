@@ -454,7 +454,7 @@ export default function VentasView() {
       </div>
 
       {/* Tarjeta Resumen */}
-      <div className="rounded-[32px] bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-5 sm:p-6 flex items-center justify-between gap-3">
+      <div className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-5 sm:p-6 flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-slate-500">
             Total {filtro === "turno" ? "del turno" : "mostrado"}

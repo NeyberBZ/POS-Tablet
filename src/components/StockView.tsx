@@ -251,7 +251,7 @@ export default function StockView() {
       </div>
 
       {lista.length === 0 ? (
-        <div className="payno-card rounded-[24px] p-8 text-center text-slate-400 text-sm">
+        <div className="payno-card rounded-2xl p-8 text-center text-slate-400 text-sm">
           {filtro === "bajo"
             ? "¡Todo bien! No hay productos con stock bajo."
             : "No se encontraron productos."}
@@ -265,7 +265,7 @@ export default function StockView() {
             return (
               <div
                 key={prod.id}
-                className={`payno-card rounded-[24px] p-4 flex flex-col justify-between gap-3 ${
+                className={`payno-card rounded-2xl p-4 flex flex-col justify-between gap-3 ${
                   esBajo ? "ring-1 ring-red-200/80 bg-red-50/40" : ""
                 }`}
               >

@@ -684,7 +684,7 @@ export default function AlmacenView() {
           <form
             onSubmit={actualizarProducto}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-[32px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 space-y-4 my-auto"
+            className="w-full max-w-lg rounded-4xl bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 space-y-4 my-auto"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -828,7 +828,7 @@ export default function AlmacenView() {
           <form
             onSubmit={registrarEntrada}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-[32px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 space-y-4 my-auto"
+            className="w-full max-w-md rounded-4xl bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 space-y-4 my-auto"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

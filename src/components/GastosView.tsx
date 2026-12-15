@@ -137,7 +137,7 @@ export default function GastosView() {
       </div>
 
       {!cargandoCaja && !sesion ? (
-        <div className="payno-card rounded-[24px] p-4 bg-amber-50/70 border-amber-200/80 text-amber-800 text-xs font-medium flex items-center justify-between gap-3">
+        <div className="payno-card rounded-2xl p-4 bg-amber-50/70 border-amber-200/80 text-amber-800 text-xs font-medium flex items-center justify-between gap-3">
           <span className="inline-flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
             La caja está cerrada. Ábrela para continuar.
