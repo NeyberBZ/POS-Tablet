@@ -11,6 +11,8 @@ import { sincronizarColaOffline } from "../lib/syncOffline";
 import {
   obtenerEstadoEditarTotal,
   actualizarEstadoEditarTotal,
+  obtenerEstadoMostrarPrecio,
+  actualizarEstadoMostrarPrecio,
 } from "../lib/configPos";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
@@ -23,14 +25,19 @@ import {
   ShoppingCart,
   Boxes,
   Receipt,
-  PlusCircle,
   Warehouse,
   Users,
   Wallet,
+  History,
+  X,
 } from "lucide-react";
 
 interface SesionCajaExtendida extends SesionCaja {
   abierta_por?: string | null;
+  fecha_cierre?: string | null;
+  monto_final_esperado?: number | null;
+  monto_final_real?: number | null;
+  diferencia?: number | null;
 }
 
 interface ResumenCaja {
@@ -46,6 +53,7 @@ interface ResumenCaja {
 
 const RESUMEN_CACHE_KEY = "caja_resumen_cache";
 const GASTOS_CACHE_KEY = "gastos_turno_cache";
+const HISTORIAL_CACHE_KEY = "caja_historial_sesiones_cache";
 
 const RESUMEN_INICIAL: ResumenCaja = {
   ventasEfectivo: 0,
@@ -78,6 +86,19 @@ function obtenerClaveFechaLocal(isoOrDate?: string | Date | null): string {
   const mes = String(d.getMonth() + 1).padStart(2, "0");
   const dia = String(d.getDate()).padStart(2, "0");
   return `${anio}-${mes}-${dia}`;
+}
+
+function formatearFechaHora(isoOrDate?: string | Date | null): string {
+  if (!isoOrDate) return "—";
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("es-PE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function esSesionDelMismoDia(fechaApertura?: string | Date | null): boolean {
@@ -204,6 +225,7 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
 export default function CajaView() {
   const usuario = getUsuarioActual();
   const esAdmin = usuario?.rol === "admin";
+  const claveHistorialUsuario = `${HISTORIAL_CACHE_KEY}_${esAdmin ? "admin" : usuario?.id || "anon"}`;
 
   const [sesion, setSesion] = useState<SesionCajaExtendida | null>(() =>
     getCajaCache(),
@@ -225,10 +247,72 @@ export default function CajaView() {
   const [permitirEditarTotal, setPermitirEditarTotal] = useState(false);
   const [guardandoConfigTotal, setGuardandoConfigTotal] = useState(false);
 
+  const [mostrarPrecioProducto, setMostrarPrecioProducto] = useState(true);
+  const [guardandoConfigPrecio, setGuardandoConfigPrecio] = useState(false);
+
+  const [historialSesiones, setHistorialSesiones] = useState<
+    SesionCajaExtendida[]
+  >(() => {
+    try {
+      const raw = sessionStorage.getItem(claveHistorialUsuario);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [mostrarHistorial, setMostrarHistorial] = useState(false);
+  const [cargandoHistorial, setCargandoHistorial] = useState(false);
+
+  async function cargarHistorialSesiones() {
+    setCargandoHistorial(true);
+    try {
+      if (!esAdmin && !usuario?.id) {
+        setHistorialSesiones([]);
+        return;
+      }
+
+      let query = supabase
+        .from("sesiones_caja")
+        .select(
+          "id, fecha_apertura, fecha_cierre, monto_inicial, monto_final_esperado, monto_final_real, diferencia, estado, abierta_por",
+        )
+        .order("fecha_apertura", { ascending: false })
+        .limit(30);
+
+      if (!esAdmin && usuario?.id) {
+        query = query.eq("abierta_por", usuario.id);
+      }
+
+      const { data, error } = await query;
+
+      if (!error && Array.isArray(data)) {
+        const lista = data as SesionCajaExtendida[];
+        setHistorialSesiones(lista);
+        try {
+          sessionStorage.setItem(claveHistorialUsuario, JSON.stringify(lista));
+        } catch {}
+        await guardarDatoLocal(claveHistorialUsuario, lista);
+      }
+    } catch {
+      const localHist = await leerDatoLocal<SesionCajaExtendida[]>(
+        claveHistorialUsuario,
+      );
+      if (Array.isArray(localHist)) {
+        setHistorialSesiones(localHist);
+      }
+    } finally {
+      setCargandoHistorial(false);
+    }
+  }
+
   async function cargarConfiguracionAdmin() {
     if (!esAdmin) return;
-    const activo = await obtenerEstadoEditarTotal();
-    setPermitirEditarTotal(activo);
+    const [activoEditar, visiblePrecio] = await Promise.all([
+      obtenerEstadoEditarTotal(),
+      obtenerEstadoMostrarPrecio(),
+    ]);
+    setPermitirEditarTotal(activoEditar);
+    setMostrarPrecioProducto(visiblePrecio);
   }
 
   async function toggleEditarTotalGlobal() {
@@ -248,6 +332,26 @@ export default function CajaView() {
       toast.error("No se pudo actualizar la configuración global.");
     } finally {
       setGuardandoConfigTotal(false);
+    }
+  }
+
+  async function toggleMostrarPrecioGlobal() {
+    if (!esAdmin || guardandoConfigPrecio) return;
+    const nuevoValor = !mostrarPrecioProducto;
+    setGuardandoConfigPrecio(true);
+    try {
+      const guardado = await actualizarEstadoMostrarPrecio(nuevoValor);
+      setMostrarPrecioProducto(guardado);
+      toast.success(
+        guardado
+          ? "Precio de productos visible para todos en el POS."
+          : "Precio de productos oculto para todos en el POS.",
+      );
+    } catch (err) {
+      console.error(err);
+      toast.error("No se pudo actualizar la visibilidad de precios.");
+    } finally {
+      setGuardandoConfigPrecio(false);
     }
   }
 
@@ -297,6 +401,7 @@ export default function CajaView() {
       const [{ data, error }] = await Promise.all([
         supabase.rpc("obtener_resumen_caja"),
         cargarConfiguracionAdmin(),
+        cargarHistorialSesiones(),
       ]);
 
       let cajaActiva: SesionCajaExtendida | null = null;
@@ -452,6 +557,7 @@ export default function CajaView() {
         sessionStorage.removeItem(GASTOS_CACHE_KEY);
         setMontoInicial("");
         setModoOffline(false);
+        await cargarHistorialSesiones();
         toast.success("Turno de caja abierto correctamente.");
       }
     } catch (err) {
@@ -560,6 +666,7 @@ export default function CajaView() {
       setResumen(RESUMEN_INICIAL);
       setMontoReal("");
       setModoOffline(false);
+      await cargarHistorialSesiones();
       toast.success(`Caja cerrada. Diferencia: S/ ${diferencia.toFixed(2)}`);
     } catch (err) {
       console.error(err);
@@ -588,6 +695,194 @@ export default function CajaView() {
     }
   }
 
+  const abrirHistorialModal = () => {
+    setMostrarHistorial(true);
+    cargarHistorialSesiones();
+  };
+
+  const renderHistorialModal = () =>
+    mostrarHistorial ? (
+      <div
+        className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+        onClick={() => setMostrarHistorial(false)}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-lg max-h-[85dvh] rounded-[32px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 flex flex-col gap-4"
+        >
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/70 shrink-0">
+            <div>
+              <p className="text-[11px] font-semibold text-[#2f4364]">
+                {esAdmin ? "Todas las sesiones" : "Mis sesiones de caja"}
+              </p>
+              <h2 className="text-base font-bold text-[#1c273a]">
+                Historial de Aperturas y Cierres
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMostrarHistorial(false)}
+              aria-label="Cerrar historial"
+              className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition"
+            >
+              <X className="w-4 h-4" strokeWidth={1.7} />
+            </button>
+          </div>
+
+          <div className="overflow-y-auto space-y-2.5 pr-1 flex-1">
+            {cargandoHistorial && historialSesiones.length === 0 ? (
+              <p className="text-center text-xs text-slate-400 py-8">
+                Cargando historial de cajas...
+              </p>
+            ) : historialSesiones.length === 0 ? (
+              <p className="text-center text-xs text-slate-400 py-8">
+                No hay sesiones de caja registradas para este usuario.
+              </p>
+            ) : (
+              historialSesiones.map((item) => {
+                const estaAbierta = item.estado === "abierta";
+                const dif = Number(item.diferencia ?? 0);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#1c273a]">
+                        Apertura: {formatearFechaHora(item.fecha_apertura)}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                          estaAbierta
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-slate-200/80 text-slate-700"
+                        }`}
+                      >
+                        {estaAbierta ? "Abierta" : "Cerrada"}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-slate-600">
+                      <div>
+                        <span className="block text-[10px] text-slate-400">
+                          Monto inicial
+                        </span>
+                        <strong className="text-[#1c273a]">
+                          S/ {Number(item.monto_inicial || 0).toFixed(2)}
+                        </strong>
+                      </div>
+
+                      <div>
+                        <span className="block text-[10px] text-slate-400">
+                          Cierre
+                        </span>
+                        <strong className="text-[#1c273a]">
+                          {estaAbierta
+                            ? "En curso"
+                            : formatearFechaHora(item.fecha_cierre)}
+                        </strong>
+                      </div>
+
+                      <div>
+                        <span className="block text-[10px] text-slate-400">
+                          {estaAbierta ? "Esperado actual" : "Real / Dif."}
+                        </span>
+                        {estaAbierta ? (
+                          <strong className="text-[#2f4364]">
+                            Turno activo
+                          </strong>
+                        ) : (
+                          <strong
+                            className={
+                              Math.abs(dif) < 0.01
+                                ? "text-emerald-700"
+                                : dif > 0
+                                  ? "text-blue-700"
+                                  : "text-rose-700"
+                            }
+                          >
+                            S/ {Number(item.monto_final_real ?? 0).toFixed(2)} (
+                            {dif > 0 ? "+" : ""}
+                            {dif.toFixed(2)})
+                          </strong>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    ) : null;
+
+  const renderControlesAdmin = () =>
+    esAdmin ? (
+      <div className="space-y-2.5">
+        <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#1c273a]">
+              Editar monto total en cobro
+            </p>
+            <p className="text-xs text-slate-400">
+              {permitirEditarTotal
+                ? "Activo para todos · No altera precios unitarios"
+                : "Desactivado para todos los usuarios"}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={guardandoConfigTotal}
+            onClick={toggleEditarTotalGlobal}
+            className={`px-4 py-2 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition disabled:opacity-40 ${
+              permitirEditarTotal
+                ? "bg-[#1c273a] text-white shadow-2xs"
+                : "bg-white border border-slate-200/80 text-slate-600 hover:text-[#1c273a]"
+            }`}
+          >
+            {guardandoConfigTotal
+              ? "Guardando..."
+              : permitirEditarTotal
+                ? "Activado"
+                : "Desactivado"}
+          </button>
+        </div>
+
+        <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#1c273a]">
+              Mostrar precio de productos en POS
+            </p>
+            <p className="text-xs text-slate-400">
+              {mostrarPrecioProducto
+                ? "Visible para todos en el catálogo del POS"
+                : "Oculto para todos en el catálogo del POS"}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={guardandoConfigPrecio}
+            onClick={toggleMostrarPrecioGlobal}
+            className={`px-4 py-2 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition disabled:opacity-40 ${
+              mostrarPrecioProducto
+                ? "bg-[#1c273a] text-white shadow-2xs"
+                : "bg-white border border-slate-200/80 text-slate-600 hover:text-[#1c273a]"
+            }`}
+          >
+            {guardandoConfigPrecio
+              ? "Guardando..."
+              : mostrarPrecioProducto
+                ? "Visible"
+                : "Oculto"}
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   if (cargandoCaja) {
     return (
       <div className="max-w-md mx-auto rounded-[30px] bg-white/80 backdrop-blur-xl border border-white p-8 text-center text-slate-400 text-sm shadow-xs">
@@ -599,21 +894,31 @@ export default function CajaView() {
   if (!sesion) {
     return (
       <div className="max-w-md mx-auto space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-xs font-medium text-slate-500">Turno diario</p>
             <h1 className="text-xl font-bold tracking-tight text-[#1c273a]">
               Apertura de Caja
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={cerrarSesion}
-            className="w-9 h-9 rounded-full bg-white/80 hover:bg-white border border-white flex items-center justify-center text-slate-500 hover:text-red-600 transition shadow-2xs"
-            title="Bloquear POS"
-          >
-            <LogOut className="w-4 h-4" strokeWidth={1.6} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={abrirHistorialModal}
+              className="px-3.5 py-2 rounded-full bg-white/85 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] inline-flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
+            >
+              <History className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span>Historial</span>
+            </button>
+            <button
+              type="button"
+              onClick={cerrarSesion}
+              className="w-9 h-9 rounded-full bg-white/80 hover:bg-white border border-white flex items-center justify-center text-slate-500 hover:text-red-600 transition shadow-2xs"
+              title="Bloquear POS"
+            >
+              <LogOut className="w-4 h-4" strokeWidth={1.6} />
+            </button>
+          </div>
         </div>
 
         <form
@@ -653,37 +958,8 @@ export default function CajaView() {
           </button>
         </form>
 
-        {esAdmin && (
-          <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#1c273a]">
-                Editar monto total en cobro
-              </p>
-              <p className="text-xs text-slate-400">
-                {permitirEditarTotal
-                  ? "Activo para todos · No altera precios unitarios"
-                  : "Desactivado para todos los usuarios"}
-              </p>
-            </div>
-
-            <button
-              type="button"
-              disabled={guardandoConfigTotal}
-              onClick={toggleEditarTotalGlobal}
-              className={`px-4 py-2 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition disabled:opacity-40 ${
-                permitirEditarTotal
-                  ? "bg-[#1c273a] text-white shadow-2xs"
-                  : "bg-white border border-slate-200/80 text-slate-600 hover:text-[#1c273a]"
-              }`}
-            >
-              {guardandoConfigTotal
-                ? "Guardando..."
-                : permitirEditarTotal
-                  ? "Activado"
-                  : "Desactivado"}
-            </button>
-          </div>
-        )}
+        {renderControlesAdmin()}
+        {renderHistorialModal()}
       </div>
     );
   }
@@ -717,28 +993,37 @@ export default function CajaView() {
   return (
     <div className="max-w-lg mx-auto space-y-5">
       {/* Header limpio */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-full bg-[#1c273a] text-white flex items-center justify-center font-bold text-xs shadow-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-full bg-[#1c273a] text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
             POS
           </div>
-          <div>
-            <p className="text-xs font-medium text-slate-500">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500 truncate">
               {usuario?.nombre ? `Hola, ${usuario.nombre}` : "Control diario"}
             </p>
-            <h1 className="text-lg font-bold tracking-tight text-[#1c273a]">
+            <h1 className="text-lg font-bold tracking-tight text-[#1c273a] truncate">
               Caja del Día
             </h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {modoOffline && (
             <span className="px-3 py-1.5 rounded-full bg-amber-50/90 border border-amber-200/80 text-xs font-semibold text-amber-700 flex items-center gap-1.5 shadow-2xs">
               <WifiOff className="w-3.5 h-3.5" strokeWidth={1.6} />
               Offline
             </span>
           )}
+          <button
+            type="button"
+            onClick={abrirHistorialModal}
+            className="px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-white text-xs font-semibold text-[#2f4364] flex items-center gap-1.5 active:scale-95 transition shadow-2xs"
+            title="Historial de cajas"
+          >
+            <History className="w-3.5 h-3.5" strokeWidth={1.6} />
+            <span className="hidden sm:inline">Historial</span>
+          </button>
           <span className="px-3 py-1.5 rounded-full bg-white/85 border border-white text-xs font-semibold text-emerald-700 flex items-center gap-1.5 shadow-2xs">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             Abierta
@@ -746,7 +1031,7 @@ export default function CajaView() {
           <button
             type="button"
             onClick={cerrarSesion}
-            className="w-9 h-9 rounded-full bg-white/80 hover:bg-white border border-white flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shadow-2xs"
+            className="w-9 h-9 rounded-full bg-white/80 hover:bg-white border border-white flex items-center justify-center text-slate-500 hover:text-red-600 active:scale-95 transition shrink-0 shadow-2xs"
             title="Bloquear POS"
           >
             <LogOut className="w-4 h-4" strokeWidth={1.6} />
@@ -829,7 +1114,7 @@ export default function CajaView() {
         <h2 className="text-sm font-bold text-[#1c273a] px-1">
           Acciones Rápidas
         </h2>
-        <div className="grid grid-cols-6 sm:grid-cols-5 gap-2.5 text-center">
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 text-center">
           {[
             { label: "Vender", href: "/", icon: ShoppingCart },
             { label: "Stock", href: "/stock", icon: Boxes },
@@ -857,38 +1142,8 @@ export default function CajaView() {
         </div>
       </div>
 
-      {/* Permiso global para administrador */}
-      {esAdmin && (
-        <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#1c273a]">
-              Editar monto total en cobro
-            </p>
-            <p className="text-xs text-slate-400">
-              {permitirEditarTotal
-                ? "Activo para todos · No altera precios unitarios"
-                : "Desactivado para todos los usuarios"}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            disabled={guardandoConfigTotal}
-            onClick={toggleEditarTotalGlobal}
-            className={`px-4 py-2 rounded-full text-xs font-semibold shrink-0 active:scale-95 transition disabled:opacity-40 ${
-              permitirEditarTotal
-                ? "bg-[#1c273a] text-white shadow-2xs"
-                : "bg-white border border-slate-200/80 text-slate-600 hover:text-[#1c273a]"
-            }`}
-          >
-            {guardandoConfigTotal
-              ? "Guardando..."
-              : permitirEditarTotal
-                ? "Activado"
-                : "Desactivado"}
-          </button>
-        </div>
-      )}
+      {/* Permisos globales para administrador */}
+      {renderControlesAdmin()}
 
       {/* Resumen del Turno */}
       <div className="space-y-2.5">
@@ -1055,6 +1310,8 @@ export default function CajaView() {
           {procesando ? "Cerrando..." : "Cerrar y Cuadrar Caja"}
         </button>
       </form>
+
+      {renderHistorialModal()}
     </div>
   );
 }

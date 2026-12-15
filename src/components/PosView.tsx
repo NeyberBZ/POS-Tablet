@@ -16,9 +16,13 @@ import {
 } from "../lib/metodosPago";
 import {
   CLAVE_EDITAR_TOTAL,
+  CLAVE_MOSTRAR_PRECIO,
   leerEditarTotalCache,
   guardarEditarTotalCache,
   obtenerEstadoEditarTotal,
+  leerMostrarPrecioCache,
+  guardarMostrarPrecioCache,
+  obtenerEstadoMostrarPrecio,
 } from "../lib/configPos";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
@@ -44,6 +48,7 @@ export interface ProductoVenta {
   id: string;
   sku?: string | null;
   nombre: string;
+  categoria?: string | null;
   precio_venta: number;
   stock_actual: number;
   imagen_url?: string | null;
@@ -55,6 +60,7 @@ interface CartItem extends ProductoVenta {
 
 const PRODS_CACHE_KEY = "pos_productos_cache";
 const TOP_IDS_CACHE_KEY = "pos_top_vendidos_ids";
+const CATS_CACHE_KEY = "pos_categorias_cache";
 
 const SWAL_PAYNO_CUSTOM_CLASS = {
   container: "z-[9999]",
@@ -95,6 +101,11 @@ function resolverVendedorId(): string | null {
   return null;
 }
 
+function normalizarCategoria(cat?: string | null): string {
+  const limpio = (cat ?? "").trim();
+  return limpio.length > 0 ? limpio : "General";
+}
+
 function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
   const q = termino.trim().toLowerCase();
   if (!q) return true;
@@ -102,8 +113,18 @@ function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
   const porNombre = prod.nombre.toLowerCase().includes(q);
   const skuTexto = (prod.sku ?? "").trim().toLowerCase();
   const porSku = skuTexto.length > 0 && skuTexto.includes(q);
+  const catTexto = normalizarCategoria(prod.categoria).toLowerCase();
+  const porCat = catTexto.includes(q);
 
-  return porNombre || porSku;
+  return porNombre || porSku || porCat;
+}
+
+function coincideCategoria(prod: ProductoVenta, filtro: string): boolean {
+  if (!filtro || filtro === "Todas") return true;
+  return (
+    normalizarCategoria(prod.categoria).toLowerCase() ===
+    filtro.trim().toLowerCase()
+  );
 }
 
 function parsearMontoDecimal(valor: string): number {
@@ -117,6 +138,7 @@ function parsearMontoDecimal(valor: string): number {
 
 export async function consultarProductosOffline(
   terminoBusqueda = "",
+  filtroCategoria = "Todas",
 ): Promise<ProductoVenta[]> {
   let lista: ProductoVenta[] = [];
 
@@ -132,7 +154,11 @@ export async function consultarProductosOffline(
     }
   }
 
-  return lista.filter((p) => coincideBusqueda(p, terminoBusqueda));
+  return lista.filter(
+    (p) =>
+      coincideCategoria(p, filtroCategoria) &&
+      coincideBusqueda(p, terminoBusqueda),
+  );
 }
 
 export default function PosView() {
@@ -144,6 +170,17 @@ export default function PosView() {
       return [];
     }
   });
+
+  const [categorias, setCategorias] = useState<string[]>(() => {
+    try {
+      const raw = sessionStorage.getItem(CATS_CACHE_KEY);
+      return raw ? JSON.parse(raw) : ["General"];
+    } catch {
+      return ["General"];
+    }
+  });
+
+  const [filtroCategoria, setFiltroCategoria] = useState<string>("Todas");
 
   const [topIds, setTopIds] = useState<string[]>(() => {
     try {
@@ -164,11 +201,14 @@ export default function PosView() {
   const [aplicarDescuento, setAplicarDescuento] = useState(false);
   const [montoDescuentoInput, setMontoDescuentoInput] = useState("");
 
-  // Configuración global de edición de monto total (activa por defecto cuando el admin la habilita)
+  // Configuración global de edición de monto total y visibilidad de precios
   const [permitirEditarTotal, setPermitirEditarTotal] = useState<boolean>(() =>
     leerEditarTotalCache(),
   );
   const [montoTotalEditadoInput, setMontoTotalEditadoInput] = useState("");
+  const [mostrarPrecioProducto, setMostrarPrecioProducto] = useState<boolean>(
+    () => leerMostrarPrecioCache(),
+  );
 
   const [procesando, setProcesando] = useState(false);
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
@@ -195,12 +235,47 @@ export default function PosView() {
     setMontoSegundoMetodoInput("");
   };
 
+  async function persistirCategorias(
+    listaCats: string[],
+    listaProds: ProductoVenta[],
+  ) {
+    const mapaMinusculas = new Map<string, string>();
+    mapaMinusculas.set("general", "General");
+
+    for (const c of listaCats) {
+      const limpio = (c ?? "").trim();
+      if (limpio && !mapaMinusculas.has(limpio.toLowerCase())) {
+        mapaMinusculas.set(limpio.toLowerCase(), limpio);
+      }
+    }
+
+    for (const p of listaProds) {
+      const catProd = normalizarCategoria(p.categoria);
+      if (!mapaMinusculas.has(catProd.toLowerCase())) {
+        mapaMinusculas.set(catProd.toLowerCase(), catProd);
+      }
+    }
+
+    const ordenadas = Array.from(mapaMinusculas.values()).sort((a, b) => {
+      if (a === "General") return -1;
+      if (b === "General") return 1;
+      return a.localeCompare(b, "es", { sensitivity: "base" });
+    });
+
+    setCategorias(ordenadas);
+    try {
+      sessionStorage.setItem(CATS_CACHE_KEY, JSON.stringify(ordenadas));
+    } catch {}
+    await guardarDatoLocal(CATS_CACHE_KEY, ordenadas);
+  }
+
   async function persistirProductos(lista: ProductoVenta[]) {
     setProductos(lista);
     try {
       sessionStorage.setItem(PRODS_CACHE_KEY, JSON.stringify(lista));
     } catch {}
     await guardarDatoLocal(PRODS_CACHE_KEY, lista);
+    await persistirCategorias(categorias, lista);
   }
 
   async function persistirTopIds(ids: string[]) {
@@ -242,15 +317,25 @@ export default function PosView() {
 
       await sincronizarColaOffline();
 
-      const [{ data, error }, flagEditarTotal] = await Promise.all([
+      const [
+        { data, error },
+        flagEditarTotal,
+        flagMostrarPrecio,
+        { data: catsData },
+        { data: catsProductos },
+      ] = await Promise.all([
         supabase.rpc("obtener_datos_pos"),
         obtenerEstadoEditarTotal(),
+        obtenerEstadoMostrarPrecio(),
+        supabase.from("categorias").select("nombre").order("nombre"),
+        supabase.from("productos").select("id, categoria"),
       ]);
 
       setPermitirEditarTotal(flagEditarTotal);
       if (!flagEditarTotal) {
         setMontoTotalEditadoInput("");
       }
+      setMostrarPrecioProducto(flagMostrarPrecio);
 
       if (error || !data) throw error || new Error("RPC_ERROR");
 
@@ -260,10 +345,40 @@ export default function PosView() {
         await guardarDatoLocal("pos_sesion_cache", data.caja);
       }
 
-      if (data.productos) {
-        await persistirProductos(data.productos);
-        ajustarCarritoConStock(data.productos);
+      const listaBase: ProductoVenta[] = Array.isArray(data.productos)
+        ? data.productos
+        : [];
+
+      const mapaCategorias = new Map<string, string>();
+      if (Array.isArray(catsProductos)) {
+        for (const row of catsProductos as Array<{
+          id: string;
+          categoria?: string | null;
+        }>) {
+          mapaCategorias.set(row.id, normalizarCategoria(row.categoria));
+        }
       }
+
+      const listaProds: ProductoVenta[] = listaBase.map((prod) => ({
+        ...prod,
+        categoria:
+          mapaCategorias.get(prod.id) ?? normalizarCategoria(prod.categoria),
+      }));
+
+      const nombresCats = Array.isArray(catsData)
+        ? catsData.map((row: { nombre?: string | null }) => row.nombre ?? "")
+        : [];
+
+      if (listaProds.length > 0) {
+        setProductos(listaProds);
+        try {
+          sessionStorage.setItem(PRODS_CACHE_KEY, JSON.stringify(listaProds));
+        } catch {}
+        await guardarDatoLocal(PRODS_CACHE_KEY, listaProds);
+        ajustarCarritoConStock(listaProds);
+      }
+
+      await persistirCategorias(nombresCats, listaProds);
 
       if (Array.isArray(data.top_vendidos_ids)) {
         await persistirTopIds(data.top_vendidos_ids);
@@ -276,10 +391,18 @@ export default function PosView() {
       if (sinRed) setModoOffline(true);
 
       setPermitirEditarTotal(leerEditarTotalCache());
+      setMostrarPrecioProducto(leerMostrarPrecioCache());
 
-      const localProds = await consultarProductosOffline(busqueda);
+      const localProds = await consultarProductosOffline(
+        busqueda,
+        filtroCategoria,
+      );
       if (localProds.length > 0) {
         setProductos(localProds);
+      }
+      const localCats = await leerDatoLocal<string[]>(CATS_CACHE_KEY);
+      if (Array.isArray(localCats) && localCats.length > 0) {
+        setCategorias(localCats);
       }
       const localTop = await leerDatoLocal<string[]>(TOP_IDS_CACHE_KEY);
       if (Array.isArray(localTop)) {
@@ -309,11 +432,18 @@ export default function PosView() {
         setMontoTotalEditadoInput("");
       }
     };
+    const onMostrarPrecioChange = (e: Event) => {
+      const mostrar = Boolean(
+        (e as CustomEvent<{ mostrar?: boolean }>).detail?.mostrar,
+      );
+      setMostrarPrecioProducto(mostrar);
+    };
 
     window.addEventListener("pos:sync-offline", onOnline);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("pos:config-editar-total", onConfigChange);
+    window.addEventListener("pos:config-mostrar-precio", onMostrarPrecioChange);
 
     const canalStock = supabase
       .channel("pos-stock-realtime")
@@ -343,6 +473,10 @@ export default function PosView() {
                           ...p,
                           sku: nuevo.sku !== undefined ? nuevo.sku : p.sku,
                           nombre: nuevo.nombre ?? p.nombre,
+                          categoria:
+                            nuevo.categoria !== undefined
+                              ? normalizarCategoria(nuevo.categoria)
+                              : normalizarCategoria(p.categoria),
                           precio_venta:
                             nuevo.precio_venta !== undefined
                               ? Number(nuevo.precio_venta)
@@ -367,6 +501,7 @@ export default function PosView() {
                     id: nuevo.id,
                     sku: nuevo.sku ?? null,
                     nombre: nuevo.nombre,
+                    categoria: normalizarCategoria(nuevo.categoria),
                     precio_venta: Number(nuevo.precio_venta),
                     stock_actual: Number(nuevo.stock_actual),
                     imagen_url: nuevo.imagen_url ?? null,
@@ -382,6 +517,7 @@ export default function PosView() {
               );
             } catch {}
             guardarDatoLocal(PRODS_CACHE_KEY, siguiente);
+            persistirCategorias(categorias, siguiente);
             ajustarCarritoConStock(siguiente);
             return siguiente;
           });
@@ -408,20 +544,44 @@ export default function PosView() {
       )
       .subscribe();
 
+    const canalPrecio = supabase
+      .channel("pos-precio-realtime")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "configuracion_pos",
+          filter: `clave=eq.${CLAVE_MOSTRAR_PRECIO}`,
+        },
+        (payload) => {
+          const nuevo = payload.new as { valor_bool?: boolean };
+          if (typeof nuevo?.valor_bool === "boolean") {
+            guardarMostrarPrecioCache(nuevo.valor_bool);
+          }
+        },
+      )
+      .subscribe();
+
     return () => {
       window.removeEventListener("pos:sync-offline", onOnline);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("pos:config-editar-total", onConfigChange);
+      window.removeEventListener(
+        "pos:config-mostrar-precio",
+        onMostrarPrecioChange,
+      );
       supabase.removeChannel(canalStock);
       supabase.removeChannel(canalConfig);
+      supabase.removeChannel(canalPrecio);
     };
   }, []);
 
   async function manejarBusqueda(valor: string) {
     setBusqueda(valor);
     if (modoOffline) {
-      const locales = await consultarProductosOffline(valor);
+      const locales = await consultarProductosOffline(valor, filtroCategoria);
       setProductos(locales);
     }
   }
@@ -644,8 +804,11 @@ export default function PosView() {
 
       await persistirProductos(actualizados);
 
-      if (busqueda.trim()) {
-        const filtradosLocales = await consultarProductosOffline(busqueda);
+      if (busqueda.trim() || filtroCategoria !== "Todas") {
+        const filtradosLocales = await consultarProductosOffline(
+          busqueda,
+          filtroCategoria,
+        );
         setProductos(filtradosLocales);
       }
     };
@@ -767,8 +930,32 @@ export default function PosView() {
   };
 
   const q = busqueda.trim();
+  const hayFiltroActivo = Boolean(q) || filtroCategoria !== "Todas";
 
-  const productosTop9 = (() => {
+  const opcionesCategoria = (() => {
+    const mapa = new Map<string, string>();
+    mapa.set("general", "General");
+    for (const c of categorias) {
+      const limpio = (c ?? "").trim();
+      if (limpio && !mapa.has(limpio.toLowerCase())) {
+        mapa.set(limpio.toLowerCase(), limpio);
+      }
+    }
+    for (const p of productos) {
+      const catProd = normalizarCategoria(p.categoria);
+      if (!mapa.has(catProd.toLowerCase())) {
+        mapa.set(catProd.toLowerCase(), catProd);
+      }
+    }
+    const ordenadas = Array.from(mapa.values()).sort((a, b) => {
+      if (a === "General") return -1;
+      if (b === "General") return 1;
+      return a.localeCompare(b, "es", { sensitivity: "base" });
+    });
+    return ["Todas", ...ordenadas];
+  })();
+
+  const productosTop6 = (() => {
     if (productos.length === 0) return [];
     const mapa = new Map(productos.map((p) => [p.id, p]));
     const ordenados: ProductoVenta[] = [];
@@ -791,9 +978,11 @@ export default function PosView() {
     return ordenados;
   })();
 
-  const filtrados = !q
-    ? productosTop9
-    : productos.filter((p) => coincideBusqueda(p, q));
+  const filtrados = !hayFiltroActivo
+    ? productosTop6
+    : productos.filter(
+        (p) => coincideCategoria(p, filtroCategoria) && coincideBusqueda(p, q),
+      );
 
   if (pasoCobro && cart.length > 0) {
     return (
@@ -822,7 +1011,7 @@ export default function PosView() {
           </div>
 
           <div className="grid grid-cols-12 gap-3.5 items-stretch">
-            {/* Izquierda: Monto total (editable por defecto si admin habilitó) + Descuento + Pago mixto */}
+            {/* Izquierda: Monto total + Descuento + Pago mixto */}
             <div className="col-span-9 rounded-[26px] bg-white/85 border border-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-2xs">
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-500">
@@ -1129,7 +1318,7 @@ export default function PosView() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
         {/* Catálogo Táctil */}
-        <div className="lg:col-span-2 space-y-4 min-w-0">
+        <div className="lg:col-span-2 space-y-3.5 min-w-0">
           <div className="relative">
             <Search
               className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2"
@@ -1144,7 +1333,29 @@ export default function PosView() {
             />
           </div>
 
-          <div className="grid grid-cols-3 sm:grid-cols-4 gap-3.5 min-w-0">
+          {/* Filtro por categoría */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {opcionesCategoria.map((cat) => {
+              const activa =
+                filtroCategoria.toLowerCase() === cat.toLowerCase();
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFiltroCategoria(cat)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition active:scale-95 border ${
+                    activa
+                      ? "bg-[#1c273a] text-white border-[#1c273a] shadow-2xs"
+                      : "bg-white/80 hover:bg-white text-slate-600 hover:text-[#1c273a] border-white"
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-1 gap-3.5 min-w-0">
             {filtrados.map((prod) => {
               const sinStock = Number(prod.stock_actual) <= 0;
               const enCarrito =
@@ -1160,68 +1371,83 @@ export default function PosView() {
                   type="button"
                   disabled={sinStock}
                   onClick={() => agregarAlCarrito(prod)}
-                  className={`rounded-[26px] p-2.5 bg-white/80 hover:bg-white/95 backdrop-blur-md border border-white/90 shadow-xs text-left flex flex-col justify-between gap-2.5 transition relative min-w-0 overflow-hidden ${
+                  className={`rounded-3xl p-2.5 bg-white/80 hover:bg-white/95 backdrop-blur-md border border-white/90 shadow-xs text-left flex flex-row items-center justify-between gap-3 transition relative min-w-0 overflow-hidden ${
                     sinStock
                       ? "opacity-55 cursor-not-allowed"
                       : "active:scale-[0.97]"
                   }`}
                 >
                   {enCarrito > 0 && (
-                    <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-[#1c273a] text-white text-[11px] font-bold flex items-center justify-center z-10 shadow-xs">
+                    <span className="absolute top-2 left-2 w-5 h-5 rounded-full bg-[#1c273a] text-white text-[10px] font-bold flex items-center justify-center z-10 shadow-xs">
                       {enCarrito}
                     </span>
                   )}
 
+                  {/* 1. Sección izquierda: Foto */}
                   {prod.imagen_url ? (
                     <img
                       src={prod.imagen_url}
                       alt={prod.nombre}
                       loading="lazy"
                       decoding="async"
-                      className="w-full h-16 object-cover rounded-[18px] bg-slate-100"
+                      className="w-12 h-12 object-cover rounded-2xl bg-slate-100 shrink-0"
                     />
                   ) : (
-                    <div className="w-full h-16 rounded-[18px] bg-slate-100/80 flex items-center justify-center text-slate-400">
+                    <div className="w-12 h-12 rounded-2xl bg-slate-100/80 flex items-center justify-center text-slate-400 shrink-0">
                       <ImageIcon
-                        className="w-6 h-6 opacity-60"
+                        className="w-5 h-5 opacity-60"
                         strokeWidth={1.5}
                       />
                     </div>
                   )}
 
-                  <div className="space-y-1 px-0.5 min-w-0 overflow-hidden">
-                    {prod.sku && (
-                      <span className="block text-[10px] font-medium text-slate-400 tracking-wide truncate">
-                        {prod.sku}
-                      </span>
-                    )}
+                  {/* 2. Sección central: Nombre */}
+                  <div className="flex-1 min-w-0">
                     <span
                       style={{
                         display: "-webkit-box",
-                        WebkitLineClamp: 1,
+                        WebkitLineClamp: 2,
                         WebkitBoxOrient: "vertical",
                         overflow: "hidden",
                       }}
-                      className="text-xs font-semibold text-[#1c273a] leading-tight"
+                      className="text-base font-semibold text-[#1c273a] leading-snug"
                     >
                       {prod.nombre}
                     </span>
-                    <div className="flex justify-between items-center pt-0.5">
-                      <span className="text-sm font-bold text-[#1c273a]">
+                    <div className="flex items-center gap-2 mt-0.5 min-w-0">
+                      <span className="text-[10px] font-medium text-[#2f4364] bg-indigo-50/90 px-2 py-0.5 rounded-full shrink-0">
+                        {normalizarCategoria(prod.categoria)}
+                      </span>
+                      {prod.sku && (
+                        <span className="text-[10px] font-medium text-slate-400 tracking-wide truncate">
+                          {prod.sku}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3. Sección derecha: Costo / Precio */}
+                  <div className="flex flex-col items-end justify-center gap-1 shrink-0 text-right">
+                    {mostrarPrecioProducto ? (
+                      <span className="text-base font-bold text-[#1c273a] whitespace-nowrap">
                         S/ {Number(prod.precio_venta).toFixed(2)}
                       </span>
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                          sinStock
-                            ? "bg-rose-50 text-rose-700"
-                            : stockRestante <= 5
-                              ? "bg-amber-50 text-amber-700"
-                              : "bg-slate-100/90 text-slate-600"
-                        }`}
-                      >
-                        {sinStock ? "Agotado" : stockRestante}
+                    ) : (
+                      <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                        Oculto
                       </span>
-                    </div>
+                    )}
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                        sinStock
+                          ? "bg-rose-50 text-rose-700"
+                          : stockRestante <= 5
+                            ? "bg-amber-50 text-amber-700"
+                            : "bg-slate-100/90 text-slate-600 "
+                      }`}
+                    >
+                      {sinStock ? "Agotado" : stockRestante}
+                    </span>
                   </div>
                 </button>
               );
@@ -1229,8 +1455,8 @@ export default function PosView() {
 
             {filtrados.length === 0 && (
               <div className="col-span-full rounded-[28px] bg-white/75 backdrop-blur-md border border-white p-8 text-center text-slate-400 text-sm">
-                {q
-                  ? "No se encontraron productos."
+                {q || filtroCategoria !== "Todas"
+                  ? "No se encontraron productos para el filtro seleccionado."
                   : "No hay productos disponibles para mostrar."}
               </div>
             )}

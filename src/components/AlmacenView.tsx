@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { subirFotoProducto } from "../lib/upload";
 import { cerrarSesion } from "../lib/auth";
+import { guardarDatoLocal } from "../lib/offlineDb";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -15,6 +16,7 @@ import {
   Tag,
   Pencil,
   Trash2,
+  X,
 } from "lucide-react";
 
 interface Producto {
@@ -36,6 +38,7 @@ interface Categoria {
 
 const ALMACEN_CACHE_KEY = "almacen_productos_cache";
 const POS_CACHE_KEY = "pos_productos_cache";
+const POS_CATS_CACHE_KEY = "pos_categorias_cache";
 const STOCK_CACHE_KEY = "stock_productos_cache";
 
 const SWAL_ALMACEN_CUSTOM_CLASS = {
@@ -80,7 +83,7 @@ export default function AlmacenView() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [subiendo, setSubiendo] = useState(false);
 
-  // Estado editar producto
+  // Estado editar producto (modal)
   const [prodEditando, setProdEditando] = useState<Producto | null>(null);
   const [editSku, setEditSku] = useState("");
   const [editNombre, setEditNombre] = useState("");
@@ -93,7 +96,7 @@ export default function AlmacenView() {
   const [guardandoEdicion, setGuardandoEdicion] = useState(false);
   const [eliminandoId, setEliminandoId] = useState<string | null>(null);
 
-  // Estado entrada rápida
+  // Estado entrada rápida (modal)
   const [prodEntrada, setProdEntrada] = useState<Producto | null>(null);
   const [cantEntrada, setCantEntrada] = useState("");
   const [motivo, setMotivo] = useState("Compra de mercadería");
@@ -116,13 +119,43 @@ export default function AlmacenView() {
     };
   }, [editPreviewUrl]);
 
-  function persistirLista(lista: Producto[]) {
+  useEffect(() => {
+    if (!prodEditando && !prodEntrada) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (prodEditando && !guardandoEdicion) {
+          cancelarEdicion();
+        }
+        if (prodEntrada && !guardandoEntrada) {
+          cerrarModalEntrada();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [prodEditando, prodEntrada, guardandoEdicion, guardandoEntrada]);
+
+  function actualizarPreviewNuevo(file: File | null) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setArchivoFoto(file);
+    setPreviewUrl(file ? URL.createObjectURL(file) : null);
+  }
+
+  function actualizarPreviewEdicion(file: File | null) {
+    if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
+    setEditArchivoFoto(file);
+    setEditPreviewUrl(file ? URL.createObjectURL(file) : null);
+  }
+
+  async function persistirLista(lista: Producto[]) {
     setProductos(lista);
     try {
       sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(lista));
       sessionStorage.removeItem(POS_CACHE_KEY);
+      sessionStorage.removeItem(POS_CATS_CACHE_KEY);
       sessionStorage.removeItem(STOCK_CACHE_KEY);
     } catch {}
+    await guardarDatoLocal(POS_CACHE_KEY, lista);
   }
 
   async function cargarCategorias() {
@@ -149,7 +182,7 @@ export default function AlmacenView() {
   }
 
   async function cargarProductos() {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("productos")
       .select(
         "id, sku, nombre, categoria, precio_venta, costo, stock_actual, stock_minimo, imagen_url",
@@ -157,7 +190,7 @@ export default function AlmacenView() {
       .eq("activo", true)
       .order("nombre");
 
-    if (data) {
+    if (!error && data) {
       setProductos(data);
       try {
         sessionStorage.setItem(ALMACEN_CACHE_KEY, JSON.stringify(data));
@@ -166,6 +199,7 @@ export default function AlmacenView() {
   }
 
   function limpiarFormulario() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setSku("");
     setNombre("");
     setCategoria("General");
@@ -179,6 +213,7 @@ export default function AlmacenView() {
   }
 
   function iniciarEdicion(prod: Producto) {
+    if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
     setProdEntrada(null);
     setMostrarForm(false);
     setProdEditando(prod);
@@ -193,9 +228,23 @@ export default function AlmacenView() {
   }
 
   function cancelarEdicion() {
+    if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
     setProdEditando(null);
     setEditArchivoFoto(null);
     setEditPreviewUrl(null);
+  }
+
+  function abrirModalEntrada(prod: Producto) {
+    cancelarEdicion();
+    setMostrarForm(false);
+    setProdEntrada(prod);
+    setCantEntrada("");
+    setMotivo("Compra de mercadería");
+  }
+
+  function cerrarModalEntrada() {
+    setProdEntrada(null);
+    setCantEntrada("");
   }
 
   async function crearProducto(e: React.FormEvent) {
@@ -235,7 +284,7 @@ export default function AlmacenView() {
         const actualizados = [...productos, nuevo].sort((a, b) =>
           a.nombre.localeCompare(b.nombre),
         );
-        persistirLista(actualizados);
+        await persistirLista(actualizados);
       } else {
         await cargarProductos();
       }
@@ -259,8 +308,9 @@ export default function AlmacenView() {
       !editNombre.trim() ||
       !editPrecioVenta ||
       guardandoEdicion
-    )
+    ) {
       return;
+    }
 
     setGuardandoEdicion(true);
     try {
@@ -307,7 +357,7 @@ export default function AlmacenView() {
         )
         .sort((a, b) => a.nombre.localeCompare(b.nombre));
 
-      persistirLista(actualizados);
+      await persistirLista(actualizados);
       cancelarEdicion();
       toast.success("Producto actualizado.");
     } catch (err) {
@@ -345,9 +395,9 @@ export default function AlmacenView() {
       if (error) throw error;
 
       const actualizados = productos.filter((p) => p.id !== prod.id);
-      persistirLista(actualizados);
+      await persistirLista(actualizados);
       if (prodEditando?.id === prod.id) cancelarEdicion();
-      if (prodEntrada?.id === prod.id) setProdEntrada(null);
+      if (prodEntrada?.id === prod.id) cerrarModalEntrada();
       toast.success("Producto eliminado.");
     } catch (err) {
       console.error(err);
@@ -359,9 +409,13 @@ export default function AlmacenView() {
 
   async function registrarEntrada(e: React.FormEvent) {
     e.preventDefault();
-    if (!prodEntrada || !cantEntrada || guardandoEntrada) return;
+    if (!prodEntrada || guardandoEntrada) return;
+
     const cantidad = parseInt(cantEntrada, 10);
-    if (isNaN(cantidad) || cantidad <= 0) return;
+    if (isNaN(cantidad) || cantidad <= 0) {
+      toast.warning("Ingresa una cantidad válida mayor a 0.");
+      return;
+    }
 
     setGuardandoEntrada(true);
     try {
@@ -388,9 +442,8 @@ export default function AlmacenView() {
           : p,
       );
 
-      persistirLista(actualizados);
-      setProdEntrada(null);
-      setCantEntrada("");
+      await persistirLista(actualizados);
+      cerrarModalEntrada();
       toast.success("Ingreso de mercadería registrado.");
     } catch (err) {
       console.error(err);
@@ -456,7 +509,7 @@ export default function AlmacenView() {
             type="button"
             onClick={() => {
               cancelarEdicion();
-              setProdEntrada(null);
+              cerrarModalEntrada();
               setMostrarForm(!mostrarForm);
             }}
             className="payno-btn-primary px-4 py-2.5 rounded-full font-semibold text-xs flex items-center gap-1.5 active:scale-95 transition"
@@ -586,11 +639,8 @@ export default function AlmacenView() {
                 capture="environment"
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setArchivoFoto(file);
-                    setPreviewUrl(URL.createObjectURL(file));
-                  }
+                  const file = e.target.files?.[0] ?? null;
+                  actualizarPreviewNuevo(file);
                 }}
               />
             </label>
@@ -623,171 +673,228 @@ export default function AlmacenView() {
         </form>
       )}
 
-      {/* Formulario Editar Producto */}
+      {/* Modal Editar Producto */}
       {prodEditando && (
-        <form
-          onSubmit={actualizarProducto}
-          className="payno-card rounded-[28px] p-5 space-y-4"
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => {
+            if (!guardandoEdicion) cancelarEdicion();
+          }}
         >
-          <h2 className="font-bold text-sm text-[#1c273a] flex items-center gap-2">
-            <Pencil className="w-4 h-4 text-[#2f4364]" strokeWidth={1.6} />
-            Editar Producto: {prodEditando.nombre}
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              placeholder="SKU / Código"
-              value={editSku}
-              onChange={(e) => setEditSku(e.target.value)}
-              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-            <input
-              type="text"
-              placeholder="Nombre del producto *"
-              required
-              value={editNombre}
-              onChange={(e) => setEditNombre(e.target.value)}
-              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-            <select
-              aria-label="Categoría"
-              value={editCategoria}
-              onChange={(e) => setEditCategoria(e.target.value)}
-              className="p-3 bg-white/85 border border-white rounded-2xl text-sm font-medium text-[#1c273a] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            >
-              {categorias.map((cat) => (
-                <option key={cat.id} value={cat.nombre}>
-                  {cat.nombre}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="Precio de Venta (S/) *"
-              required
-              value={editPrecioVenta}
-              onChange={(e) => setEditPrecioVenta(e.target.value)}
-              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="Costo unitario (S/)"
-              value={editCosto}
-              onChange={(e) => setEditCosto(e.target.value)}
-              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-            <input
-              type="number"
-              min="0"
-              placeholder="Stock mínimo (alerta)"
-              value={editStockMinimo}
-              onChange={(e) => setEditStockMinimo(e.target.value)}
-              className="p-3 bg-white/85 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-          </div>
+          <form
+            onSubmit={actualizarProducto}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-[32px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 space-y-4 my-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold text-[#2f4364]">
+                  Editar producto
+                </p>
+                <h2 className="font-bold text-base text-[#1c273a] flex items-center gap-2">
+                  <Pencil
+                    className="w-4 h-4 text-[#2f4364]"
+                    strokeWidth={1.6}
+                  />
+                  <span className="truncate">{prodEditando.nombre}</span>
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={guardandoEdicion}
+                onClick={cancelarEdicion}
+                aria-label="Cerrar modal de edición"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition shrink-0 disabled:opacity-40"
+              >
+                <X className="w-4 h-4" strokeWidth={1.7} />
+              </button>
+            </div>
 
-          <div className="flex items-center gap-3 pt-1">
-            <label className="cursor-pointer px-4 py-2.5 bg-white/90 hover:bg-white border border-slate-200/70 rounded-full text-xs font-semibold text-[#1c273a] shadow-sm transition">
-              <span className="inline-flex items-center gap-2">
-                <Camera className="w-4 h-4 text-[#2f4364]" strokeWidth={1.5} />
-                Cambiar Foto
-              </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setEditArchivoFoto(file);
-                    setEditPreviewUrl(URL.createObjectURL(file));
-                  }
-                }}
+                type="text"
+                placeholder="SKU / Código"
+                value={editSku}
+                onChange={(e) => setEditSku(e.target.value)}
+                className="p-3 bg-white border border-slate-200/80 rounded-2xl text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
               />
-            </label>
-            {(editPreviewUrl || prodEditando.imagen_url) && (
-              <img
-                src={editPreviewUrl || prodEditando.imagen_url || ""}
-                alt="Vista previa"
-                className="w-12 h-12 rounded-2xl object-cover border border-white shadow-sm"
+              <input
+                type="text"
+                placeholder="Nombre del producto *"
+                required
+                value={editNombre}
+                onChange={(e) => setEditNombre(e.target.value)}
+                className="p-3 bg-white border border-slate-200/80 rounded-2xl text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
               />
-            )}
-          </div>
+              <select
+                aria-label="Categoría"
+                value={editCategoria}
+                onChange={(e) => setEditCategoria(e.target.value)}
+                className="p-3 bg-white border border-slate-200/80 rounded-2xl text-sm font-medium text-[#1c273a] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              >
+                {categorias.map((cat) => (
+                  <option key={cat.id} value={cat.nombre}>
+                    {cat.nombre}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Precio de Venta (S/) *"
+                required
+                value={editPrecioVenta}
+                onChange={(e) => setEditPrecioVenta(e.target.value)}
+                className="p-3 bg-white border border-slate-200/80 rounded-2xl text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Costo unitario (S/)"
+                value={editCosto}
+                onChange={(e) => setEditCosto(e.target.value)}
+                className="p-3 bg-white border border-slate-200/80 rounded-2xl text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              />
+              <input
+                type="number"
+                min="0"
+                placeholder="Stock mínimo (alerta)"
+                value={editStockMinimo}
+                onChange={(e) => setEditStockMinimo(e.target.value)}
+                className="p-3 bg-white border border-slate-200/80 rounded-2xl text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              />
+            </div>
 
-          <div className="flex gap-2 pt-1">
-            <button
-              type="submit"
-              disabled={guardandoEdicion}
-              className="payno-btn-primary flex-1 py-3 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
-            >
-              {guardandoEdicion ? "Actualizando..." : "Guardar Cambios"}
-            </button>
-            <button
-              type="button"
-              disabled={guardandoEdicion}
-              onClick={cancelarEdicion}
-              className="px-5 py-3 bg-white/80 text-slate-600 font-semibold text-sm rounded-full border border-slate-200/60"
-            >
-              Cancelar
-            </button>
-          </div>
-        </form>
+            <div className="flex items-center gap-3 pt-1">
+              <label className="cursor-pointer px-4 py-2.5 bg-slate-100/90 hover:bg-slate-200/80 rounded-full text-xs font-semibold text-[#1c273a] transition">
+                <span className="inline-flex items-center gap-2">
+                  <Camera
+                    className="w-4 h-4 text-[#2f4364]"
+                    strokeWidth={1.5}
+                  />
+                  Cambiar Foto
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    actualizarPreviewEdicion(file);
+                  }}
+                />
+              </label>
+              {(editPreviewUrl || prodEditando.imagen_url) && (
+                <img
+                  src={editPreviewUrl || prodEditando.imagen_url || ""}
+                  alt="Vista previa"
+                  className="w-12 h-12 rounded-2xl object-cover border border-slate-200 shadow-2xs"
+                />
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="submit"
+                disabled={guardandoEdicion}
+                className="payno-btn-primary flex-1 py-3 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+              >
+                {guardandoEdicion ? "Actualizando..." : "Guardar Cambios"}
+              </button>
+              <button
+                type="button"
+                disabled={guardandoEdicion}
+                onClick={cancelarEdicion}
+                className="px-5 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm rounded-full transition disabled:opacity-40"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
-      {/* Panel Entrada de Mercadería */}
+      {/* Modal Entrada de Mercadería */}
       {prodEntrada && (
-        <form
-          onSubmit={registrarEntrada}
-          className="payno-card rounded-[28px] p-5 border-[#2f4364]/20 bg-blue-50/50 space-y-3"
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => {
+            if (!guardandoEntrada) cerrarModalEntrada();
+          }}
         >
-          <div className="flex justify-between items-center">
-            <h3 className="font-bold text-sm text-[#1c273a]">
-              Ingreso: {prodEntrada.nombre}
-            </h3>
-            <span className="px-2.5 py-1 rounded-full bg-white/80 text-[11px] font-semibold text-[#2f4364]">
-              Stock actual: {prodEntrada.stock_actual}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="number"
-              min="1"
-              required
-              placeholder="Cantidad que ingresa"
-              value={cantEntrada}
-              onChange={(e) => setCantEntrada(e.target.value)}
-              className="p-3 bg-white/90 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-            <input
-              type="text"
-              placeholder="Motivo (ej. Compra proveedor)"
-              value={motivo}
-              onChange={(e) => setMotivo(e.target.value)}
-              className="p-3 bg-white/90 border border-white rounded-2xl text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
-            />
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={guardandoEntrada}
-              className="payno-btn-primary flex-1 py-2.5 rounded-full font-semibold text-sm disabled:opacity-50"
-            >
-              {guardandoEntrada ? "Sumando..." : "Sumar Stock"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setProdEntrada(null)}
-              className="px-5 py-2.5 bg-white/80 text-slate-600 font-semibold text-sm rounded-full border border-slate-200/60"
-            >
-              Cancelar
-            </button>
-          </div>
-        </form>
+          <form
+            onSubmit={registrarEntrada}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-[32px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-5 sm:p-6 space-y-4 my-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold text-[#2f4364]">
+                  Ingreso de mercadería
+                </p>
+                <h3 className="font-bold text-base text-[#1c273a] truncate">
+                  {prodEntrada.nombre}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={guardandoEntrada}
+                onClick={cerrarModalEntrada}
+                aria-label="Cerrar modal de ingreso"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition shrink-0 disabled:opacity-40"
+              >
+                <X className="w-4 h-4" strokeWidth={1.7} />
+              </button>
+            </div>
+
+            <div className="px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs">
+              <span className="text-slate-500 font-medium">Stock actual</span>
+              <span className="font-bold text-sm text-[#1c273a]">
+                {prodEntrada.stock_actual}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              <input
+                type="number"
+                min="1"
+                required
+                placeholder="Cantidad que ingresa *"
+                value={cantEntrada}
+                onChange={(e) => setCantEntrada(e.target.value)}
+                className="w-full p-3 bg-white border border-slate-200/80 rounded-2xl text-sm font-semibold text-[#1c273a] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              />
+              <input
+                type="text"
+                placeholder="Motivo (ej. Compra proveedor)"
+                value={motivo}
+                onChange={(e) => setMotivo(e.target.value)}
+                className="w-full p-3 bg-white border border-slate-200/80 rounded-2xl text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={guardandoEntrada}
+                className="payno-btn-primary flex-1 py-3 rounded-full font-semibold text-sm active:scale-[0.98] transition disabled:opacity-50"
+              >
+                {guardandoEntrada ? "Sumando..." : "Sumar Stock"}
+              </button>
+              <button
+                type="button"
+                disabled={guardandoEntrada}
+                onClick={cerrarModalEntrada}
+                className="px-5 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm rounded-full transition disabled:opacity-40"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Lista de Productos */}
@@ -845,7 +952,7 @@ export default function AlmacenView() {
               </div>
               <button
                 type="button"
-                onClick={() => setProdEntrada(prod)}
+                onClick={() => abrirModalEntrada(prod)}
                 className="w-9 h-9 rounded-full bg-white/90 border border-slate-200/70 text-[#2f4364] flex items-center justify-center active:scale-95 transition shadow-sm"
                 title="Ingresar mercadería"
               >
