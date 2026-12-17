@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { subirFotoProducto } from "../lib/upload";
 import { cerrarSesion } from "../lib/auth";
-import { guardarDatoLocal } from "../lib/offlineDb";
+import { guardarDatoLocal, leerDatoLocal } from "../lib/offlineDb";
+import { VisualIconoCategoria } from "../lib/iconoCategoriaMedia";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -34,11 +35,14 @@ interface Producto {
 interface Categoria {
   id: string;
   nombre: string;
+  imagen_url?: string | null;
 }
 
 const ALMACEN_CACHE_KEY = "almacen_productos_cache";
+const ALMACEN_CAT_IMGS_CACHE_KEY = "almacen_categorias_imagenes_cache";
 const POS_CACHE_KEY = "pos_productos_cache";
 const POS_CATS_CACHE_KEY = "pos_categorias_cache";
+const POS_CAT_IMGS_CACHE_KEY = "pos_categorias_imagenes_cache";
 const STOCK_CACHE_KEY = "stock_productos_cache";
 
 const SWAL_ALMACEN_CUSTOM_CLASS = {
@@ -65,8 +69,21 @@ export default function AlmacenView() {
   });
 
   const [categorias, setCategorias] = useState<Categoria[]>([
-    { id: "general", nombre: "General" },
+    { id: "general", nombre: "General", imagen_url: null },
   ]);
+
+  const [imagenesCategoria, setImagenesCategoria] = useState<
+    Record<string, string>
+  >(() => {
+    try {
+      const raw =
+        sessionStorage.getItem(ALMACEN_CAT_IMGS_CACHE_KEY) ||
+        sessionStorage.getItem(POS_CAT_IMGS_CACHE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const [filtroCategoria, setFiltroCategoria] = useState<string>("Todas");
   const [mostrarForm, setMostrarForm] = useState(false);
@@ -162,22 +179,57 @@ export default function AlmacenView() {
     try {
       const { data, error } = await supabase
         .from("categorias")
-        .select("id, nombre")
+        .select("id, nombre, imagen_url")
         .eq("activa", true)
         .order("nombre");
 
-      if (error || !Array.isArray(data) || data.length === 0) return;
+      if (error || !Array.isArray(data) || data.length === 0) {
+        const localImgs = await leerDatoLocal<Record<string, string>>(
+          POS_CAT_IMGS_CACHE_KEY,
+        );
+        if (localImgs && typeof localImgs === "object") {
+          setImagenesCategoria(localImgs);
+        }
+        return;
+      }
 
       const tieneGeneral = data.some(
         (c) => c.nombre.trim().toLowerCase() === "general",
       );
-      const lista = tieneGeneral
+      const lista: Categoria[] = tieneGeneral
         ? data
-        : [{ id: "general", nombre: "General" }, ...data];
+        : [{ id: "general", nombre: "General", imagen_url: null }, ...data];
 
       setCategorias(lista);
+
+      const mapaImgs: Record<string, string> = {};
+      for (const item of lista) {
+        const key = item.nombre.trim().toLowerCase();
+        const img = (item.imagen_url ?? "").trim();
+        if (key && img) {
+          mapaImgs[key] = img;
+        }
+      }
+
+      setImagenesCategoria(mapaImgs);
+      try {
+        sessionStorage.setItem(
+          ALMACEN_CAT_IMGS_CACHE_KEY,
+          JSON.stringify(mapaImgs),
+        );
+        sessionStorage.setItem(
+          POS_CAT_IMGS_CACHE_KEY,
+          JSON.stringify(mapaImgs),
+        );
+      } catch {}
+      await guardarDatoLocal(POS_CAT_IMGS_CACHE_KEY, mapaImgs);
     } catch {
-      // Mantiene "General" si falla la consulta
+      const localImgs = await leerDatoLocal<Record<string, string>>(
+        POS_CAT_IMGS_CACHE_KEY,
+      );
+      if (localImgs && typeof localImgs === "object") {
+        setImagenesCategoria(localImgs);
+      }
     }
   }
 
@@ -529,24 +581,34 @@ export default function AlmacenView() {
         </div>
       </div>
 
-      {/* Filtro por categoría */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      {/* Filtro horizontal por categoría: ícono arriba y nombre abajo */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         {opcionesFiltro.map((catNombre) => {
           const activa =
             filtroCategoria.trim().toLowerCase() ===
             catNombre.trim().toLowerCase();
+          const imgCat =
+            imagenesCategoria[catNombre.trim().toLowerCase()] ?? null;
+
           return (
             <button
               key={catNombre}
               type="button"
               onClick={() => setFiltroCategoria(catNombre)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+              className={`min-w-[4.75rem] px-3 py-2.5 rounded-3xl text-xs font-semibold shrink-0 transition active:scale-95 border inline-flex flex-col items-center justify-center gap-1 text-center ${
                 activa
-                  ? "payno-btn-primary"
-                  : "payno-card text-slate-600 hover:text-[#1c273a]"
+                  ? "bg-[#1c273a] text-white border-[#1c273a] shadow-2xs"
+                  : "bg-white/80 hover:bg-white text-slate-600 hover:text-[#1c273a] border-white"
               }`}
             >
-              {catNombre}
+              <VisualIconoCategoria
+                categoria={catNombre}
+                imagenUrl={imgCat}
+                className="w-5 h-5 shrink-0"
+              />
+              <span className="leading-tight truncate max-w-[5.5rem]">
+                {catNombre}
+              </span>
             </button>
           );
         })}

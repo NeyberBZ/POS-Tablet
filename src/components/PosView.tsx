@@ -25,6 +25,7 @@ import {
   obtenerEstadoMostrarPrecio,
 } from "../lib/configPos";
 import { useInstalarPwa } from "../lib/useInstalarPwa";
+import { VisualIconoCategoria } from "../lib/iconoCategoriaMedia";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -65,6 +66,7 @@ interface CartItem extends ProductoVenta {
 const PRODS_CACHE_KEY = "pos_productos_cache";
 const TOP_IDS_CACHE_KEY = "pos_top_vendidos_ids";
 const CATS_CACHE_KEY = "pos_categorias_cache";
+const CAT_IMAGENES_CACHE_KEY = "pos_categorias_imagenes_cache";
 const CART_CACHE_KEY = "pos_carrito_cache";
 
 const SWAL_PAYNO_CUSTOM_CLASS = {
@@ -182,6 +184,17 @@ export default function PosView() {
     }
   });
 
+  const [imagenesCategoria, setImagenesCategoria] = useState<
+    Record<string, string>
+  >(() => {
+    try {
+      const raw = sessionStorage.getItem(CAT_IMAGENES_CACHE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
   const [filtroCategoria, setFiltroCategoria] = useState<string>("Todas");
 
   const [topIds, setTopIds] = useState<string[]>(() => {
@@ -265,6 +278,14 @@ export default function PosView() {
   useEffect(() => {
     persistirCarrito(cart);
   }, [cart]);
+
+  async function persistirImagenesCategoria(mapa: Record<string, string>) {
+    setImagenesCategoria(mapa);
+    try {
+      sessionStorage.setItem(CAT_IMAGENES_CACHE_KEY, JSON.stringify(mapa));
+    } catch {}
+    await guardarDatoLocal(CAT_IMAGENES_CACHE_KEY, mapa);
+  }
 
   async function persistirCategorias(
     listaCats: string[],
@@ -368,7 +389,10 @@ export default function PosView() {
         supabase.rpc("obtener_datos_pos"),
         obtenerEstadoEditarTotal(),
         obtenerEstadoMostrarPrecio(),
-        supabase.from("categorias").select("nombre").order("nombre"),
+        supabase
+          .from("categorias")
+          .select("nombre, imagen_url")
+          .order("nombre"),
         supabase.from("productos").select("id, categoria"),
       ]);
 
@@ -406,9 +430,25 @@ export default function PosView() {
           mapaCategorias.get(prod.id) ?? normalizarCategoria(prod.categoria),
       }));
 
-      const nombresCats = Array.isArray(catsData)
-        ? catsData.map((row: { nombre?: string | null }) => row.nombre ?? "")
+      const filasCats = Array.isArray(catsData)
+        ? (catsData as Array<{
+            nombre?: string | null;
+            imagen_url?: string | null;
+          }>)
         : [];
+
+      const nombresCats = filasCats.map((row) => row.nombre ?? "");
+      const nuevoMapaImagenes: Record<string, string> = {};
+
+      for (const row of filasCats) {
+        const nombreCat = (row.nombre ?? "").trim().toLowerCase();
+        const imgCat = (row.imagen_url ?? "").trim();
+        if (nombreCat && imgCat) {
+          nuevoMapaImagenes[nombreCat] = imgCat;
+        }
+      }
+
+      await persistirImagenesCategoria(nuevoMapaImagenes);
 
       if (listaProds.length > 0) {
         setProductos(listaProds);
@@ -444,6 +484,12 @@ export default function PosView() {
       const localCats = await leerDatoLocal<string[]>(CATS_CACHE_KEY);
       if (Array.isArray(localCats) && localCats.length > 0) {
         setCategorias(localCats);
+      }
+      const localImgs = await leerDatoLocal<Record<string, string>>(
+        CAT_IMAGENES_CACHE_KEY,
+      );
+      if (localImgs && typeof localImgs === "object") {
+        setImagenesCategoria(localImgs);
       }
       const localTop = await leerDatoLocal<string[]>(TOP_IDS_CACHE_KEY);
       if (Array.isArray(localTop)) {
@@ -1067,23 +1113,31 @@ export default function PosView() {
           />
         </div>
 
-        {/* Filtro por categoría */}
+        {/* Filtro por categoría con imagen_url o ícono de respaldo */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {opcionesCategoria.map((cat) => {
             const activa =
               filtroCategoria.toLowerCase() === cat.toLowerCase();
+            const imgCat =
+              imagenesCategoria[cat.trim().toLowerCase()] ?? null;
+
             return (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setFiltroCategoria(cat)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition active:scale-95 border ${
+                className={`min-w-19 px-3 py-2.5 rounded-3xl text-xs font-semibold shrink-0 transition active:scale-95 border inline-flex flex-col items-center justify-center gap-1 text-center ${
                   activa
                     ? "bg-[#1c273a] text-white border-[#1c273a] shadow-2xs"
                     : "bg-white/80 hover:bg-white text-slate-600 hover:text-[#1c273a] border-white"
                 }`}
               >
-                {cat}
+                <VisualIconoCategoria
+                  categoria={cat}
+                  imagenUrl={imgCat}
+                  className="w-5 h-5 shrink-0"
+                />
+                <span className="leading-tight truncate max-w-22">{cat}</span>
               </button>
             );
           })}
@@ -1196,7 +1250,7 @@ export default function PosView() {
 
       {/* Ticket compacto por defecto; despliega productos, métodos de pago y total editable al tocarlo */}
       {cart.length > 0 && (
-        <div className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 sm:w-[27rem] z-40 rounded-[28px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-3.5 space-y-3">
+        <div className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 sm:w-108 z-40 rounded-[28px] bg-white/95 backdrop-blur-xl border border-white shadow-xl p-3.5 space-y-3">
           {/* Cabecera compacta: siempre visible */}
           <div
             role="button"
@@ -1215,10 +1269,10 @@ export default function PosView() {
                 <ShoppingCart className="w-4 h-4" strokeWidth={1.6} />
               </div>
               <div className="min-w-0">
-                <h2 className="font-bold text-sm text-[#1c273a] truncate">
+                <h2 className="font-bold text-xl text-[#1c273a] truncate">
                   Ticket Actual
                 </h2>
-                <p className="text-[11px] font-medium text-slate-500 truncate">
+                <p className="text-xs font-medium text-slate-500 truncate">
                   {totalItems} ítem(s) · {obtenerEtiquetaMetodo(metodoPago)} · S/{" "}
                   {totalFinal.toFixed(2)}
                 </p>
@@ -1265,7 +1319,7 @@ export default function PosView() {
                     className="py-1.5 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-xs text-[#1c273a] truncate">
+                      <p className="font-semibold text-base text-[#1c273a] truncate">
                         {item.nombre}
                       </p>
                       <p className="text-[11px] text-slate-500">
@@ -1303,14 +1357,13 @@ export default function PosView() {
                       key={m.id}
                       type="button"
                       onClick={() => setMetodoPago(m.id)}
-                      className={`px-2.5 py-1.5 rounded-2xl border flex items-center gap-1.5 shrink-0 text-[11px] transition ${
+                      className={`px-2.5 py-2.5 rounded-full border flex items-center gap-1.5 shrink-0 text-xs transition ${
                         activo
                           ? "bg-[#1c273a] text-white border-[#1c273a] font-semibold shadow-2xs"
                           : "bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50 font-medium"
                       }`}
                     >
-                      <IconoMetodoPago metodo={m.id} className="w-4 h-4" />
-                      <span>{m.label}</span>
+                      <IconoMetodoPago metodo={m.id} className="w-8 h-8" />
                     </button>
                   );
                 })}

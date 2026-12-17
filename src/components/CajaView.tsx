@@ -54,12 +54,22 @@ interface ResumenCaja {
   ventasDale: number;
   ventasSip: number;
   ventasOtros: number;
+  gastosEfectivo: number;
+  gastosDigitales: number;
   gastos: number;
+}
+
+interface ResumenMetodosSesion {
+  ventas: Record<string, number>;
+  gastos: Record<string, number>;
+  totalVentasDigitales: number;
+  totalGastos: number;
 }
 
 const RESUMEN_CACHE_KEY = "caja_resumen_cache";
 const GASTOS_CACHE_KEY = "gastos_turno_cache";
 const HISTORIAL_CACHE_KEY = "caja_historial_sesiones_cache";
+const HISTORIAL_DETALLE_CACHE_KEY = "caja_historial_detalle_cache";
 
 const RESUMEN_INICIAL: ResumenCaja = {
   ventasEfectivo: 0,
@@ -69,6 +79,8 @@ const RESUMEN_INICIAL: ResumenCaja = {
   ventasDale: 0,
   ventasSip: 0,
   ventasOtros: 0,
+  gastosEfectivo: 0,
+  gastosDigitales: 0,
   gastos: 0,
 };
 
@@ -116,6 +128,45 @@ function esSesionDelMismoDia(fechaApertura?: string | Date | null): boolean {
 
 function normalizarMetodo(metodo?: string | null): string {
   return (metodo ?? "").trim().toLowerCase();
+}
+
+function sumarMetodoEnMapa(
+  mapa: Record<string, number>,
+  metodoRaw: string | null | undefined,
+  monto: number,
+) {
+  const m = normalizarMetodo(metodoRaw);
+  if (!m) {
+    mapa.efectivo = (mapa.efectivo || 0) + monto;
+    return;
+  }
+
+  if (m.includes("+")) {
+    const partes = m.split("+").filter(Boolean);
+    for (const parte of partes) {
+      const [subMetodo, subMontoStr] = parte.split(":");
+      const subMonto = Number(subMontoStr);
+      if (!Number.isNaN(subMonto) && subMonto >= 0) {
+        const key = normalizarMetodo(subMetodo) || "otros";
+        mapa[key] = (mapa[key] || 0) + subMonto;
+      }
+    }
+    return;
+  }
+
+  const key = m === "yape_plin" || m === "yape/plin" ? "yape" : m;
+  mapa[key] = (mapa[key] || 0) + monto;
+}
+
+function etiquetaMetodoLegible(clave: string): string {
+  const k = normalizarMetodo(clave);
+  if (k === "efectivo") return "Efectivo";
+  if (k === "yape") return "Yape";
+  if (k === "plin") return "Plin";
+  if (k === "tarjeta") return "Tarjeta";
+  if (k === "dale") return "Dale";
+  if (k === "sip") return "SIP";
+  return k.charAt(0).toUpperCase() + k.slice(1);
 }
 
 function sumarMetodoSimple(
@@ -169,6 +220,16 @@ function acumularVentaPorMetodo(
 function normalizarResumen(
   rawResumen: Partial<ResumenCaja> | null | undefined,
 ): ResumenCaja {
+  const gastosEfectivo = Number(rawResumen?.gastosEfectivo) || 0;
+  const gastosDigitales = Number(rawResumen?.gastosDigitales) || 0;
+  const gastosTotal =
+    rawResumen?.gastos !== undefined
+      ? Number(rawResumen.gastos) || 0
+      : gastosEfectivo + gastosDigitales;
+
+  const efectivoFinal =
+    rawResumen?.gastosEfectivo !== undefined ? gastosEfectivo : gastosTotal;
+
   return {
     ventasEfectivo: Number(rawResumen?.ventasEfectivo) || 0,
     ventasYape: Number(rawResumen?.ventasYape) || 0,
@@ -177,7 +238,9 @@ function normalizarResumen(
     ventasDale: Number(rawResumen?.ventasDale) || 0,
     ventasSip: Number(rawResumen?.ventasSip) || 0,
     ventasOtros: Number(rawResumen?.ventasOtros) || 0,
-    gastos: Number(rawResumen?.gastos) || 0,
+    gastosEfectivo: efectivoFinal,
+    gastosDigitales,
+    gastos: gastosTotal,
   };
 }
 
@@ -210,7 +273,10 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
       .from("ventas")
       .select("total, metodo_pago")
       .eq("sesion_caja_id", cajaId),
-    supabase.from("gastos").select("monto").eq("sesion_caja_id", cajaId),
+    supabase
+      .from("gastos")
+      .select("monto, metodo_pago")
+      .eq("sesion_caja_id", cajaId),
   ]);
 
   const acumulado: ResumenCaja = { ...RESUMEN_INICIAL };
@@ -220,10 +286,16 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
     acumularVentaPorMetodo(acumulado, v.metodo_pago, monto);
   }
 
-  acumulado.gastos = (gastosData ?? []).reduce(
-    (acc, g) => acc + (Number(g.monto) || 0),
-    0,
-  );
+  for (const g of gastosData ?? []) {
+    const montoGasto = Number(g.monto) || 0;
+    const metodoGasto = normalizarMetodo(g.metodo_pago) || "efectivo";
+    acumulado.gastos += montoGasto;
+    if (metodoGasto === "efectivo") {
+      acumulado.gastosEfectivo += montoGasto;
+    } else {
+      acumulado.gastosDigitales += montoGasto;
+    }
+  }
 
   return acumulado;
 }
@@ -232,6 +304,7 @@ export default function CajaView() {
   const usuario = getUsuarioActual();
   const esAdmin = usuario?.rol === "admin";
   const claveHistorialUsuario = `${HISTORIAL_CACHE_KEY}_${esAdmin ? "admin" : usuario?.id || "anon"}`;
+  const claveHistorialDetalleUsuario = `${HISTORIAL_DETALLE_CACHE_KEY}_${esAdmin ? "admin" : usuario?.id || "anon"}`;
 
   const [sesion, setSesion] = useState<SesionCajaExtendida | null>(() =>
     getCajaCache(),
@@ -270,6 +343,16 @@ export default function CajaView() {
       return [];
     }
   });
+  const [detalleHistorial, setDetalleHistorial] = useState<
+    Record<string, ResumenMetodosSesion>
+  >(() => {
+    try {
+      const raw = sessionStorage.getItem(claveHistorialDetalleUsuario);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
   const [mostrarHistorial, setMostrarHistorial] = useState(false);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
 
@@ -278,6 +361,7 @@ export default function CajaView() {
     try {
       if (!esAdmin && !usuario?.id) {
         setHistorialSesiones([]);
+        setDetalleHistorial({});
         return;
       }
 
@@ -302,13 +386,90 @@ export default function CajaView() {
           sessionStorage.setItem(claveHistorialUsuario, JSON.stringify(lista));
         } catch {}
         await guardarDatoLocal(claveHistorialUsuario, lista);
+
+        const ids = lista
+          .map((s) => s.id)
+          .filter((id) => id && !String(id).startsWith("offline-"));
+
+        if (ids.length > 0) {
+          const [
+            { data: ventasHist, error: errVentasHist },
+            { data: gastosHist, error: errGastosHist },
+          ] = await Promise.all([
+            supabase
+              .from("ventas")
+              .select("sesion_caja_id, total, metodo_pago")
+              .in("sesion_caja_id", ids),
+            supabase
+              .from("gastos")
+              .select("sesion_caja_id, monto, metodo_pago")
+              .in("sesion_caja_id", ids),
+          ]);
+
+          if (errVentasHist) {
+            console.error("Error ventas historial:", errVentasHist);
+          }
+          if (errGastosHist) {
+            console.error("Error gastos historial:", errGastosHist);
+          }
+
+          const nuevoDetalle: Record<string, ResumenMetodosSesion> = {};
+          for (const id of ids) {
+            nuevoDetalle[id] = {
+              ventas: {},
+              gastos: {},
+              totalVentasDigitales: 0,
+              totalGastos: 0,
+            };
+          }
+
+          for (const v of ventasHist ?? []) {
+            const sid = String(v.sesion_caja_id);
+            if (!nuevoDetalle[sid]) continue;
+            const monto = Number(v.total) || 0;
+            sumarMetodoEnMapa(nuevoDetalle[sid].ventas, v.metodo_pago, monto);
+          }
+
+          for (const g of gastosHist ?? []) {
+            const sid = String(g.sesion_caja_id);
+            if (!nuevoDetalle[sid]) continue;
+            const monto = Number(g.monto) || 0;
+            const medio = normalizarMetodo(g.metodo_pago) || "efectivo";
+            nuevoDetalle[sid].gastos[medio] =
+              (nuevoDetalle[sid].gastos[medio] || 0) + monto;
+            nuevoDetalle[sid].totalGastos += monto;
+          }
+
+          for (const id of ids) {
+            const entry = nuevoDetalle[id];
+            entry.totalVentasDigitales = Object.entries(entry.ventas).reduce(
+              (acc, [k, val]) => (k === "efectivo" ? acc : acc + val),
+              0,
+            );
+          }
+
+          setDetalleHistorial(nuevoDetalle);
+          try {
+            sessionStorage.setItem(
+              claveHistorialDetalleUsuario,
+              JSON.stringify(nuevoDetalle),
+            );
+          } catch {}
+          await guardarDatoLocal(claveHistorialDetalleUsuario, nuevoDetalle);
+        }
       }
     } catch {
-      const localHist = await leerDatoLocal<SesionCajaExtendida[]>(
-        claveHistorialUsuario,
-      );
+      const [localHist, localDetalle] = await Promise.all([
+        leerDatoLocal<SesionCajaExtendida[]>(claveHistorialUsuario),
+        leerDatoLocal<Record<string, ResumenMetodosSesion>>(
+          claveHistorialDetalleUsuario,
+        ),
+      ]);
       if (Array.isArray(localHist)) {
         setHistorialSesiones(localHist);
+      }
+      if (localDetalle && typeof localDetalle === "object") {
+        setDetalleHistorial(localDetalle);
       }
     } finally {
       setCargandoHistorial(false);
@@ -373,7 +534,7 @@ export default function CajaView() {
     const esperadoAnterior =
       Number(cajaVencida.monto_inicial) +
       Number(resumenVencido.ventasEfectivo) -
-      Number(resumenVencido.gastos);
+      Number(resumenVencido.gastosEfectivo);
 
     if (online && !String(cajaVencida.id).startsWith("offline-")) {
       await supabase
@@ -629,7 +790,9 @@ export default function CajaView() {
     }
 
     const esperado =
-      Number(sesion.monto_inicial) + resumen.ventasEfectivo - resumen.gastos;
+      Number(sesion.monto_inicial) +
+      resumen.ventasEfectivo -
+      resumen.gastosEfectivo;
     const diferencia = real - esperado;
 
     const ok = await Swal.fire({
@@ -753,6 +916,30 @@ export default function CajaView() {
               historialSesiones.map((item) => {
                 const estaAbierta = item.estado === "abierta";
                 const dif = Number(item.diferencia ?? 0);
+                const det = detalleHistorial[item.id];
+                const billeterasBase = [
+                  "yape",
+                  "plin",
+                  "tarjeta",
+                  "dale",
+                  "sip",
+                ];
+
+                const ventasDigitales = billeterasBase
+                  .map((clave) => [clave, det?.ventas?.[clave] ?? 0] as const)
+                  .filter(([, monto]) => monto > 0);
+
+                const otrosDigitales = Object.entries(det?.ventas ?? {}).filter(
+                  ([clave, monto]) =>
+                    clave !== "efectivo" &&
+                    !billeterasBase.includes(clave) &&
+                    monto > 0,
+                );
+
+                const listaDigitales = [...ventasDigitales, ...otrosDigitales];
+                const gastosPorMedio = Object.entries(det?.gastos ?? {}).filter(
+                  ([, monto]) => monto > 0,
+                );
 
                 return (
                   <div
@@ -817,6 +1004,60 @@ export default function CajaView() {
                             {dif > 0 ? "+" : ""}
                             {dif.toFixed(2)})
                           </strong>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200/70 space-y-2 text-[11px]">
+                      <div className="space-y-1">
+                        <span className="block text-[10px] font-semibold text-indigo-700">
+                          Pagos con billeteras / digital (Total: S/{" "}
+                          {(det?.totalVentasDigitales ?? 0).toFixed(2)})
+                        </span>
+                        {listaDigitales.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {listaDigitales.map(([metodo, monto]) => (
+                              <span
+                                key={metodo}
+                                className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-100"
+                              >
+                                {etiquetaMetodoLegible(metodo)}: S/{" "}
+                                {monto.toFixed(2)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">
+                            Sin pagos digitales en este turno
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="block text-[10px] font-semibold text-rose-700">
+                          Gastos por medio (Total: -S/{" "}
+                          {(det?.totalGastos ?? 0).toFixed(2)})
+                        </span>
+                        {gastosPorMedio.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {gastosPorMedio.map(([metodo, monto]) => (
+                              <span
+                                key={metodo}
+                                className={`px-2 py-0.5 rounded-full font-semibold border ${
+                                  metodo === "efectivo"
+                                    ? "bg-rose-50 text-rose-700 border-rose-100"
+                                    : "bg-amber-50 text-amber-800 border-amber-200/70"
+                                }`}
+                              >
+                                {etiquetaMetodoLegible(metodo)}: -S/{" "}
+                                {monto.toFixed(2)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">
+                            Sin gastos registrados en este turno
+                          </span>
                         )}
                       </div>
                     </div>
@@ -997,7 +1238,9 @@ export default function CajaView() {
 
   const totalVentasTurno = resumen.ventasEfectivo + totalNoEfectivo;
   const esperadoEfectivo =
-    Number(sesion.monto_inicial) + resumen.ventasEfectivo - resumen.gastos;
+    Number(sesion.monto_inicial) +
+    resumen.ventasEfectivo -
+    resumen.gastosEfectivo;
 
   const baseBarra = Math.max(
     1,
@@ -1005,7 +1248,7 @@ export default function CajaView() {
   );
   const porcentajeGasto = Math.min(
     100,
-    Math.round((resumen.gastos / baseBarra) * 100),
+    Math.round((resumen.gastosEfectivo / baseBarra) * 100),
   );
   const porcentajeNeto = Math.max(0, 100 - porcentajeGasto);
 
@@ -1177,7 +1420,7 @@ export default function CajaView() {
         <div className="space-y-1.5 pt-1">
           <div className="flex justify-between text-[11px] font-medium text-slate-500">
             <span>Efectivo neto ({porcentajeNeto}%)</span>
-            <span>Gastos ({porcentajeGasto}%)</span>
+            <span>Gastos efectivo ({porcentajeGasto}%)</span>
           </div>
           <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
             <div
@@ -1364,13 +1607,34 @@ export default function CajaView() {
               </div>
               <div>
                 <p className="text-sm font-semibold text-[#1c273a]">
-                  Gastos Registrados
+                  Gastos en Efectivo
                 </p>
-                <p className="text-xs text-slate-400">Salidas de caja</p>
+                <p className="text-xs text-slate-400">
+                  Descontado de caja física
+                </p>
               </div>
             </div>
             <span className="font-semibold text-sm text-rose-600">
-              -S/ {resumen.gastos.toFixed(2)}
+              -S/ {resumen.gastosEfectivo.toFixed(2)}
+            </span>
+          </div>
+
+          <div className="p-4 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
+                -
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#1c273a]">
+                  Gastos con Billeteras / Otros
+                </p>
+                <p className="text-xs text-slate-400">
+                  Salidas digitales del turno
+                </p>
+              </div>
+            </div>
+            <span className="font-semibold text-sm text-amber-700">
+              -S/ {resumen.gastosDigitales.toFixed(2)}
             </span>
           </div>
         </div>

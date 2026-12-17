@@ -40,6 +40,13 @@ export const METODOS_PAGO: ConfigMetodoPago[] = [
     esFoto: false,
   },
   {
+    id: "sip",
+    label: "SIP",
+    src: "/pagos/sip.jpg",
+    fallbackIcon: QrCode,
+    esFoto: true,
+  },
+  {
     id: "plin",
     label: "Plin",
     src: "/pagos/plin.png",
@@ -58,13 +65,6 @@ export const METODOS_PAGO: ConfigMetodoPago[] = [
     label: "Dale",
     src: "/pagos/dale.jpg",
     fallbackIcon: Wallet,
-    esFoto: true,
-  },
-  {
-    id: "sip",
-    label: "SIP",
-    src: "/pagos/sip.jpg",
-    fallbackIcon: QrCode,
     esFoto: true,
   },
 ];
