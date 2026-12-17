@@ -18,6 +18,7 @@ import {
   compartirODescargarReporteTurno,
   type FormatoReporteImagen,
 } from "../lib/reporteTurno";
+import { IconoMetodoPago, type MetodoPago } from "../lib/metodosPago";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
@@ -57,6 +58,7 @@ interface ResumenCaja {
   gastosEfectivo: number;
   gastosDigitales: number;
   gastos: number;
+  gastosPorMetodo: Record<string, number>;
 }
 
 interface ResumenMetodosSesion {
@@ -82,6 +84,7 @@ const RESUMEN_INICIAL: ResumenCaja = {
   gastosEfectivo: 0,
   gastosDigitales: 0,
   gastos: 0,
+  gastosPorMetodo: {},
 };
 
 const SWAL_CAJA_CUSTOM_CLASS = {
@@ -230,6 +233,18 @@ function normalizarResumen(
   const efectivoFinal =
     rawResumen?.gastosEfectivo !== undefined ? gastosEfectivo : gastosTotal;
 
+  const mapaGastos: Record<string, number> = {};
+  if (
+    rawResumen?.gastosPorMetodo &&
+    typeof rawResumen.gastosPorMetodo === "object"
+  ) {
+    for (const [k, v] of Object.entries(rawResumen.gastosPorMetodo)) {
+      const clave = normalizarMetodo(k) || "efectivo";
+      const val = Number(v) || 0;
+      if (val > 0) mapaGastos[clave] = (mapaGastos[clave] || 0) + val;
+    }
+  }
+
   return {
     ventasEfectivo: Number(rawResumen?.ventasEfectivo) || 0,
     ventasYape: Number(rawResumen?.ventasYape) || 0,
@@ -241,6 +256,7 @@ function normalizarResumen(
     gastosEfectivo: efectivoFinal,
     gastosDigitales,
     gastos: gastosTotal,
+    gastosPorMetodo: mapaGastos,
   };
 }
 
@@ -279,7 +295,10 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
       .eq("sesion_caja_id", cajaId),
   ]);
 
-  const acumulado: ResumenCaja = { ...RESUMEN_INICIAL };
+  const acumulado: ResumenCaja = {
+    ...RESUMEN_INICIAL,
+    gastosPorMetodo: {},
+  };
 
   for (const v of ventasData ?? []) {
     const monto = Number(v.total) || 0;
@@ -290,6 +309,9 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
     const montoGasto = Number(g.monto) || 0;
     const metodoGasto = normalizarMetodo(g.metodo_pago) || "efectivo";
     acumulado.gastos += montoGasto;
+    acumulado.gastosPorMetodo[metodoGasto] =
+      (acumulado.gastosPorMetodo[metodoGasto] || 0) + montoGasto;
+
     if (metodoGasto === "efectivo") {
       acumulado.gastosEfectivo += montoGasto;
     } else {
@@ -1505,7 +1527,7 @@ export default function CajaView() {
       {renderControlesAdmin()}
 
       {/* 4. Resumen del Turno */}
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         <div className="flex justify-between items-center px-1">
           <h2 className="text-sm font-bold text-[#1c273a]">
             Resumen del Turno
@@ -1518,124 +1540,166 @@ export default function CajaView() {
           </a>
         </div>
 
-        <div className="rounded-[28px] bg-white/80 backdrop-blur-xl border border-white/95 shadow-xs divide-y divide-slate-200/50 overflow-hidden">
-          {[
-            {
-              label: "Ventas en Efectivo",
-              sub: "Ingresos directos",
-              monto: resumen.ventasEfectivo,
-              signo: "+",
-              color: "text-emerald-600",
-              badgeBg: "bg-emerald-50 text-emerald-600",
-            },
-            {
-              label: "Yape",
-              sub: "Billetera digital",
-              monto: resumen.ventasYape,
-              signo: "+",
-              color: "text-purple-600",
-              badgeBg: "bg-purple-50 text-purple-600",
-            },
-            {
-              label: "Plin",
-              sub: "Billetera digital",
-              monto: resumen.ventasPlin,
-              signo: "+",
-              color: "text-sky-600",
-              badgeBg: "bg-sky-50 text-sky-600",
-            },
-            {
-              label: "Tarjeta",
-              sub: "POS / Débito o Crédito",
-              monto: resumen.ventasTarjeta,
-              signo: "+",
-              color: "text-[#2f4364]",
-              badgeBg: "bg-slate-100 text-[#2f4364]",
-            },
-            {
-              label: "Dale",
-              sub: "Pago digital",
-              monto: resumen.ventasDale,
-              signo: "+",
-              color: "text-indigo-600",
-              badgeBg: "bg-indigo-50 text-indigo-600",
-            },
-            {
-              label: "SIP",
-              sub: "Pago digital",
-              monto: resumen.ventasSip,
-              signo: "+",
-              color: "text-teal-600",
-              badgeBg: "bg-teal-50 text-teal-600",
-            },
-            {
-              label: "Otros Pagos",
-              sub: "Transferencias u otros",
-              monto: resumen.ventasOtros,
-              signo: "+",
-              color: "text-slate-700",
-              badgeBg: "bg-slate-100 text-slate-600",
-            },
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="p-4 flex items-center justify-between"
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${item.badgeBg}`}
-                >
-                  {item.signo}
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#1c273a]">
+        <div className="grid grid-cols-2 gap-3">
+          {(
+            [
+              {
+                metodoId: "efectivo",
+                claveGasto: "efectivo",
+                label: "Efectivo",
+                sub: "Ingresos directos",
+                monto: resumen.ventasEfectivo,
+                valorClase: "text-emerald-700",
+                bgClase: "bg-green-900",
+                cardClase: "bg-linear-to-br from-green-100/85 via-green/90 to-green/95 border-white/95",
+              },
+              {
+                metodoId: "tarjeta",
+                claveGasto: "tarjeta",
+                label: "Tarjeta",
+                sub: "POS / Débito o Crédito",
+                monto: resumen.ventasTarjeta,
+                valorClase: "text-amber-700",
+                bgClase: "bg-blue-900",
+                cardClase: "bg-linear-to-br from-amber-100/85 via-amber/90 to-amber/95 border-white/95",
+              },
+              {
+                metodoId: "yape",
+                claveGasto: "yape",
+                label: "Yape",
+                sub: "Billetera digital",
+                monto: resumen.ventasYape,
+                valorClase: "text-purple-700",
+                bgClase: "bg-blue-900",
+                cardClase: "bg-linear-to-br from-purple-100/85 via-purple/90 to-purple/95 border-white/95",
+              },
+              {
+                metodoId: "plin",
+                claveGasto: "plin",
+                label: "Plin",
+                sub: "Billetera digital",
+                monto: resumen.ventasPlin,
+                valorClase: "text-cyan-700",
+                bgClase: "bg-blue-900",
+                cardClase: "bg-linear-to-br from-cyan-100/85 via-cyan/90 to-cyan/95 border-white/95",
+              },
+              {
+                metodoId: "dale",
+                claveGasto: "dale",
+                label: "Dale",
+                sub: "Pago digital",
+                monto: resumen.ventasDale,
+                valorClase: "text-slate-700",
+                bgClase: "bg-blue-900",
+                cardClase: "bg-linear-to-br from-indigo-100/85 via-indigo/90 to-indigo/95 border-white/95",
+              },
+              {
+                metodoId: "sip",
+                claveGasto: "sip",
+                label: "SIP",
+                sub: "Pago digital",
+                monto: resumen.ventasSip,
+                valorClase: "text-sky-700",
+                bgClase: "bg-blue-900",
+                cardClase: "bg-linear-to-br from-sky-100/85 via-sky/90 to-sky/95 border-white/95",
+              },
+              /* {
+                metodoId: "otros",
+                claveGasto: "otros",
+                label: "Otros Pagos",
+                sub: "Transferencias u otros",
+                monto: resumen.ventasOtros,
+                valorClase: "text-[#1c273a]",
+                cardClase: "bg-white/85 border-white/95",
+              }, */
+            ] as const
+          ).map((item) => {
+            const gastoDelMedio =
+              Number(resumen.gastosPorMetodo?.[item.claveGasto]) || 0;
+
+            return (
+              <div
+                key={item.label}
+                className={`rounded-[28px] backdrop-blur-xl border shadow-xs p-4 flex flex-col justify-between gap-3 ${item.cardClase}`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-white/95 border border-white flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
+                    {item.metodoId === "otros" ? (
+                      <Wallet
+                        className="w-4 h-4 text-slate-600"
+                        strokeWidth={1.6}
+                      />
+                    ) : (
+                      <IconoMetodoPago
+                        metodo={item.metodoId as MetodoPago}
+                        className="w-6 h-6"
+                      />
+                    )}
+                  </div>
+                  <span className="text-base font-semibold text-slate-600 truncate">
                     {item.label}
+                  </span>
+                </div>
+
+                <div className={`space-y-1 min-w-0`}>
+                  <p
+                    className={`text-xl sm:text-2xl font-bold tracking-tight truncate ${item.valorClase}`}
+                  >
+                    S/ {Number(item.monto || 0).toFixed(2)}
                   </p>
-                  <p className="text-xs text-slate-400">{item.sub}</p>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {item.sub}
+                  </p>
+                  {gastoDelMedio > 0 && (
+                    <p className="text-[11px] font-semibold text-rose-600 truncate pt-0.5">
+                      Gasto: -S/ {gastoDelMedio.toFixed(2)}
+                    </p>
+                  )}
                 </div>
               </div>
-              <span className={`font-semibold text-sm ${item.color}`}>
-                {item.signo}S/ {Number(item.monto || 0).toFixed(2)}
+            );
+          })}
+
+          {/* Tarjeta Gastos Efectivo */}
+          <div className="rounded-[28px] bg-red/85 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-rose-50/90 border border-white text-rose-600 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
+                <IconoMetodoPago metodo="efectivo" className="w-5 h-5" />
+              </div>
+              <span className="text-xs font-semibold text-slate-600 truncate">
+                Gastos Efectivo
               </span>
             </div>
-          ))}
 
-          <div className="p-4 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
-                -
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[#1c273a]">
-                  Gastos en Efectivo
-                </p>
-                <p className="text-xs text-slate-400">
-                  Descontado de caja física
-                </p>
-              </div>
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-xl sm:text-2xl font-bold tracking-tight text-rose-600 truncate">
+                -S/ {resumen.gastosEfectivo.toFixed(2)}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">
+                Descontado de caja
+              </p>
             </div>
-            <span className="font-semibold text-sm text-rose-600">
-              -S/ {resumen.gastosEfectivo.toFixed(2)}
-            </span>
           </div>
 
-          <div className="p-4 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-                -
+          {/* Tarjeta Gastos Billeteras */}
+          <div className="rounded-[28px] bg-white/85 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-amber-50/90 border border-white text-amber-700 flex items-center justify-center shrink-0 shadow-2xs">
+                <Wallet className="w-4 h-4" strokeWidth={1.6} />
               </div>
-              <div>
-                <p className="text-sm font-semibold text-[#1c273a]">
-                  Gastos con Billeteras / Otros
-                </p>
-                <p className="text-xs text-slate-400">
-                  Salidas digitales del turno
-                </p>
-              </div>
+              <span className="text-xs font-semibold text-slate-600 truncate">
+                Gastos Billeteras
+              </span>
             </div>
-            <span className="font-semibold text-sm text-amber-700">
-              -S/ {resumen.gastosDigitales.toFixed(2)}
-            </span>
+
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-xl sm:text-2xl font-bold tracking-tight text-amber-700 truncate">
+                -S/ {resumen.gastosDigitales.toFixed(2)}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">
+                Digitales / otros
+              </p>
+            </div>
           </div>
         </div>
       </div>
