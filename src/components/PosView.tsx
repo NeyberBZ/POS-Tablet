@@ -1135,7 +1135,7 @@ export default function PosView() {
                 <VisualIconoCategoria
                   categoria={cat}
                   imagenUrl={imgCat}
-                  className="w-5 h-5 shrink-0"
+                  className="w-8 h-8 shrink-0"
                 />
                 <span className="leading-tight truncate max-w-22">{cat}</span>
               </button>
