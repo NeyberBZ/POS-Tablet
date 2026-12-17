@@ -1715,7 +1715,7 @@ export default function CajaView() {
                   >
                     S/ {Number(item.monto || 0).toFixed(2)}
                   </p>
-                  <p className="text-[11px] text-slate-400 truncate">
+                  <p className="text-xs text-slate-600 truncate">
                     {item.sub}
                   </p>
                   {gastoDelMedio > 0 && (
@@ -1729,9 +1729,9 @@ export default function CajaView() {
           })}
 
           {/* Tarjeta Gastos Efectivo */}
-          <div className="rounded-[28px] bg-red/85 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-col justify-between gap-3">
+          <div className="rounded-[28px] bg-red-100 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-col justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-rose-50/90 border border-white text-rose-600 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
+              <div className="w-9 h-9 rounded-full bg-red-50/90 border border-white text-rose-600 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
                 <IconoMetodoPago metodo="efectivo" className="w-5 h-5" />
               </div>
               <span className="text-xs font-semibold text-slate-600 truncate">
@@ -1743,14 +1743,14 @@ export default function CajaView() {
               <p className="text-xl sm:text-2xl font-bold tracking-tight text-rose-600 truncate">
                 -S/ {resumen.gastosEfectivo.toFixed(2)}
               </p>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-xs text-slate-600 truncate">
                 {esAdmin ? "Descontado de caja" : "Tus gastos en efectivo"}
               </p>
             </div>
           </div>
 
           {/* Tarjeta Gastos Billeteras */}
-          <div className="rounded-[28px] bg-white/85 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-col justify-between gap-3">
+          <div className="rounded-[28px] bg-amber-100 backdrop-blur-xl border border-white/95 shadow-xs p-4 flex flex-col justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-full bg-amber-50/90 border border-white text-amber-700 flex items-center justify-center shrink-0 shadow-2xs">
                 <Wallet className="w-4 h-4" strokeWidth={1.6} />
@@ -1764,7 +1764,7 @@ export default function CajaView() {
               <p className="text-xl sm:text-2xl font-bold tracking-tight text-amber-700 truncate">
                 -S/ {resumen.gastosDigitales.toFixed(2)}
               </p>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-xs text-slate-600 truncate">
                 {esAdmin ? "Digitales / otros" : "Tus gastos digitales"}
               </p>
             </div>
