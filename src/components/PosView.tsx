@@ -197,7 +197,7 @@ export default function PosView() {
 
   const [filtroCategoria, setFiltroCategoria] = useState<string>("Todas");
 
-  const [topIds, setTopIds] = useState<string[]>(() => {
+  const [, setTopIds] = useState<string[]>(() => {
     try {
       const raw = sessionStorage.getItem(TOP_IDS_CACHE_KEY);
       return raw ? JSON.parse(raw) : [];
@@ -941,7 +941,6 @@ export default function PosView() {
   };
 
   const q = busqueda.trim();
-  const hayFiltroActivo = Boolean(q) || filtroCategoria !== "Todas";
 
   const opcionesCategoria = (() => {
     const mapa = new Map<string, string>();
@@ -966,34 +965,9 @@ export default function PosView() {
     return ["Todas", ...ordenadas];
   })();
 
-  const productosTop6 = (() => {
-    if (productos.length === 0) return [];
-    const mapa = new Map(productos.map((p) => [p.id, p]));
-    const ordenados: ProductoVenta[] = [];
-
-    for (const id of topIds) {
-      const prod = mapa.get(id);
-      if (prod && ordenados.length < 6) {
-        ordenados.push(prod);
-        mapa.delete(id);
-      }
-    }
-
-    for (const prod of productos) {
-      if (ordenados.length >= 6) break;
-      if (mapa.has(prod.id)) {
-        ordenados.push(prod);
-      }
-    }
-
-    return ordenados;
-  })();
-
-  const filtrados = !hayFiltroActivo
-    ? productosTop6
-    : productos.filter(
-        (p) => coincideCategoria(p, filtroCategoria) && coincideBusqueda(p, q),
-      );
+  const filtrados = productos.filter(
+    (p) => coincideCategoria(p, filtroCategoria) && coincideBusqueda(p, q),
+  );
 
   return (
     <div className={`space-y-5 ${cart.length > 0 ? "pb-24" : ""}`}>
