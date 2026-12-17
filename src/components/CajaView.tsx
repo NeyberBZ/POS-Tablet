@@ -100,6 +100,13 @@ const SWAL_CAJA_CUSTOM_CLASS = {
     "px-4 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition active:scale-95 cursor-pointer",
 };
 
+function obtenerClaveAlcanceResumen(
+  esAdmin: boolean,
+  usuarioId?: string | null,
+): string {
+  return esAdmin ? "admin" : `user_${usuarioId || "anon"}`;
+}
+
 function obtenerClaveFechaLocal(isoOrDate?: string | Date | null): string {
   const d = isoOrDate ? new Date(isoOrDate) : new Date();
   if (Number.isNaN(d.getTime())) return "";
@@ -260,52 +267,108 @@ function normalizarResumen(
   };
 }
 
-function leerResumenCache(cajaId?: string): ResumenCaja {
+function leerResumenCache(
+  cajaId?: string,
+  alcanceKey?: string,
+): ResumenCaja {
   if (!cajaId) return RESUMEN_INICIAL;
   try {
     const raw = sessionStorage.getItem(RESUMEN_CACHE_KEY);
     if (!raw) return RESUMEN_INICIAL;
     const parsed = JSON.parse(raw);
-    return parsed.cajaId === cajaId && parsed.resumen
-      ? normalizarResumen(parsed.resumen)
-      : RESUMEN_INICIAL;
+    if (
+      parsed.cajaId === cajaId &&
+      (!alcanceKey || parsed.alcance === alcanceKey) &&
+      parsed.resumen
+    ) {
+      return normalizarResumen(parsed.resumen);
+    }
+    return RESUMEN_INICIAL;
   } catch {
     return RESUMEN_INICIAL;
   }
 }
 
-function guardarResumenCache(cajaId: string, resumen: ResumenCaja) {
+function guardarResumenCache(
+  cajaId: string,
+  alcanceKey: string,
+  resumen: ResumenCaja,
+) {
   try {
     sessionStorage.setItem(
       RESUMEN_CACHE_KEY,
-      JSON.stringify({ cajaId, resumen }),
+      JSON.stringify({ cajaId, alcance: alcanceKey, resumen }),
     );
   } catch {}
 }
 
-async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
-  const [{ data: ventasData }, { data: gastosData }] = await Promise.all([
-    supabase
-      .from("ventas")
-      .select("total, metodo_pago")
-      .eq("sesion_caja_id", cajaId),
-    supabase
-      .from("gastos")
-      .select("monto, metodo_pago")
-      .eq("sesion_caja_id", cajaId),
-  ]);
+async function calcularResumenDirecto(
+  cajaId: string,
+  esAdmin: boolean,
+  usuarioId?: string | null,
+): Promise<ResumenCaja> {
+  const filtrarPorUsuario = !esAdmin && Boolean(usuarioId);
 
+  let ventasQuery = supabase
+    .from("ventas")
+    .select("total, metodo_pago, usuario_id")
+    .eq("sesion_caja_id", cajaId);
+
+  let gastosQuery = supabase
+    .from("gastos")
+    .select("monto, metodo_pago, usuario_id")
+    .eq("sesion_caja_id", cajaId);
+
+  if (filtrarPorUsuario && usuarioId) {
+    ventasQuery = ventasQuery.eq("usuario_id", usuarioId);
+    gastosQuery = gastosQuery.eq("usuario_id", usuarioId);
+  }
+
+  const [{ data: ventasData, error: errVentas }, { data: gastosData, error: errGastos }] =
+    await Promise.all([ventasQuery, gastosQuery]);
+
+  if (errVentas && filtrarPorUsuario && usuarioId) {
+    const { data: todasVentas } = await supabase
+      .from("ventas")
+      .select("total, metodo_pago, usuario_id")
+      .eq("sesion_caja_id", cajaId);
+
+    const propias = (todasVentas ?? []).filter(
+      (v: { usuario_id?: string | null }) => v.usuario_id === usuarioId,
+    );
+    return acumularDesdeFilas(propias, gastosData ?? []);
+  }
+
+  if (errGastos && filtrarPorUsuario && usuarioId) {
+    const { data: todosGastos } = await supabase
+      .from("gastos")
+      .select("monto, metodo_pago, usuario_id")
+      .eq("sesion_caja_id", cajaId);
+
+    const propiosGastos = (todosGastos ?? []).filter(
+      (g: { usuario_id?: string | null }) => g.usuario_id === usuarioId,
+    );
+    return acumularDesdeFilas(ventasData ?? [], propiosGastos);
+  }
+
+  return acumularDesdeFilas(ventasData ?? [], gastosData ?? []);
+}
+
+function acumularDesdeFilas(
+  ventasData: Array<{ total?: number | string | null; metodo_pago?: string | null }>,
+  gastosData: Array<{ monto?: number | string | null; metodo_pago?: string | null }>,
+): ResumenCaja {
   const acumulado: ResumenCaja = {
     ...RESUMEN_INICIAL,
     gastosPorMetodo: {},
   };
 
-  for (const v of ventasData ?? []) {
+  for (const v of ventasData) {
     const monto = Number(v.total) || 0;
     acumularVentaPorMetodo(acumulado, v.metodo_pago, monto);
   }
 
-  for (const g of gastosData ?? []) {
+  for (const g of gastosData) {
     const montoGasto = Number(g.monto) || 0;
     const metodoGasto = normalizarMetodo(g.metodo_pago) || "efectivo";
     acumulado.gastos += montoGasto;
@@ -325,6 +388,8 @@ async function calcularResumenDirecto(cajaId: string): Promise<ResumenCaja> {
 export default function CajaView() {
   const usuario = getUsuarioActual();
   const esAdmin = usuario?.rol === "admin";
+  const alcanceResumen = obtenerClaveAlcanceResumen(esAdmin, usuario?.id);
+  const claveResumenStorage = `${RESUMEN_CACHE_KEY}_${alcanceResumen}`;
   const claveHistorialUsuario = `${HISTORIAL_CACHE_KEY}_${esAdmin ? "admin" : usuario?.id || "anon"}`;
   const claveHistorialDetalleUsuario = `${HISTORIAL_DETALLE_CACHE_KEY}_${esAdmin ? "admin" : usuario?.id || "anon"}`;
 
@@ -335,7 +400,7 @@ export default function CajaView() {
     () => !getCajaCache(),
   );
   const [resumen, setResumen] = useState<ResumenCaja>(() =>
-    leerResumenCache(getCajaCache()?.id),
+    leerResumenCache(getCajaCache()?.id, alcanceResumen),
   );
   const [modoOffline, setModoOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
@@ -576,6 +641,7 @@ export default function CajaView() {
     setSesion(null);
     setResumen(RESUMEN_INICIAL);
     sessionStorage.removeItem(RESUMEN_CACHE_KEY);
+    sessionStorage.removeItem(claveResumenStorage);
     sessionStorage.removeItem(GASTOS_CACHE_KEY);
     await guardarDatoLocal("pos_sesion_cache", null);
     toast.info(
@@ -603,7 +669,11 @@ export default function CajaView() {
       if (!error && data) {
         cajaActiva = (data.caja ?? null) as SesionCajaExtendida | null;
         if (cajaActiva) {
-          nuevoResumen = await calcularResumenDirecto(cajaActiva.id);
+          nuevoResumen = await calcularResumenDirecto(
+            cajaActiva.id,
+            esAdmin,
+            usuario?.id,
+          );
         }
       } else {
         const { data: abierta } = await supabase
@@ -616,7 +686,11 @@ export default function CajaView() {
 
         cajaActiva = (abierta ?? null) as SesionCajaExtendida | null;
         if (cajaActiva) {
-          nuevoResumen = await calcularResumenDirecto(cajaActiva.id);
+          nuevoResumen = await calcularResumenDirecto(
+            cajaActiva.id,
+            esAdmin,
+            usuario?.id,
+          );
         }
       }
 
@@ -632,14 +706,15 @@ export default function CajaView() {
 
       if (cajaActiva) {
         setResumen(nuevoResumen);
-        guardarResumenCache(cajaActiva.id, nuevoResumen);
-        await guardarDatoLocal(RESUMEN_CACHE_KEY, {
+        guardarResumenCache(cajaActiva.id, alcanceResumen, nuevoResumen);
+        await guardarDatoLocal(claveResumenStorage, {
           cajaId: cajaActiva.id,
           resumen: nuevoResumen,
         });
       } else {
         setResumen(RESUMEN_INICIAL);
         sessionStorage.removeItem(RESUMEN_CACHE_KEY);
+        sessionStorage.removeItem(claveResumenStorage);
       }
 
       setModoOffline(false);
@@ -653,7 +728,7 @@ export default function CajaView() {
       const localResumen = await leerDatoLocal<{
         cajaId: string;
         resumen: ResumenCaja;
-      }>(RESUMEN_CACHE_KEY);
+      }>(claveResumenStorage);
 
       const resumenBase = localResumen?.resumen
         ? normalizarResumen(localResumen.resumen)
@@ -745,7 +820,7 @@ export default function CajaView() {
         setCajaCache(data);
         setSesion(data);
         setResumen(RESUMEN_INICIAL);
-        guardarResumenCache(data.id, RESUMEN_INICIAL);
+        guardarResumenCache(data.id, alcanceResumen, RESUMEN_INICIAL);
         await guardarDatoLocal("pos_sesion_cache", data);
         sessionStorage.removeItem(GASTOS_CACHE_KEY);
         setMontoInicial("");
@@ -855,6 +930,7 @@ export default function CajaView() {
 
       setCajaCache(null);
       sessionStorage.removeItem(RESUMEN_CACHE_KEY);
+      sessionStorage.removeItem(claveResumenStorage);
       sessionStorage.removeItem(GASTOS_CACHE_KEY);
       await guardarDatoLocal("pos_sesion_cache", null);
       setSesion(null);
@@ -878,6 +954,7 @@ export default function CajaView() {
 
       setCajaCache(null);
       sessionStorage.removeItem(RESUMEN_CACHE_KEY);
+      sessionStorage.removeItem(claveResumenStorage);
       sessionStorage.removeItem(GASTOS_CACHE_KEY);
       await guardarDatoLocal("pos_sesion_cache", null);
       setSesion(null);
@@ -1529,9 +1606,16 @@ export default function CajaView() {
       {/* 4. Resumen del Turno */}
       <div className="space-y-3">
         <div className="flex justify-between items-center px-1">
-          <h2 className="text-sm font-bold text-[#1c273a]">
-            Resumen del Turno
-          </h2>
+          <div>
+            <h2 className="text-sm font-bold text-[#1c273a]">
+              Resumen del Turno
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {esAdmin
+                ? "Acumulado general del turno (todos los usuarios)"
+                : `Tus registros en este turno (${usuario?.nombre || "Usuario"})`}
+            </p>
+          </div>
           <a
             href="/ventas"
             className="text-xs font-semibold text-[#2f4364] hover:underline"
@@ -1547,71 +1631,62 @@ export default function CajaView() {
                 metodoId: "efectivo",
                 claveGasto: "efectivo",
                 label: "Efectivo",
-                sub: "Ingresos directos",
+                sub: esAdmin ? "Ingresos directos" : "Tus cobros en efectivo",
                 monto: resumen.ventasEfectivo,
                 valorClase: "text-emerald-700",
-                bgClase: "bg-green-900",
-                cardClase: "bg-linear-to-br from-green-100/85 via-green/90 to-green/95 border-white/95",
+                cardClase:
+                  "bg-linear-to-br from-green-100/85 via-green/90 to-green/95 border-white/95",
               },
               {
                 metodoId: "tarjeta",
                 claveGasto: "tarjeta",
                 label: "Tarjeta",
-                sub: "POS / Débito o Crédito",
+                sub: esAdmin ? "POS / Débito o Crédito" : "Tus cobros con tarjeta",
                 monto: resumen.ventasTarjeta,
                 valorClase: "text-amber-700",
-                bgClase: "bg-blue-900",
-                cardClase: "bg-linear-to-br from-amber-100/85 via-amber/90 to-amber/95 border-white/95",
+                cardClase:
+                  "bg-linear-to-br from-amber-100/85 via-amber/90 to-amber/95 border-white/95",
               },
               {
                 metodoId: "yape",
                 claveGasto: "yape",
                 label: "Yape",
-                sub: "Billetera digital",
+                sub: esAdmin ? "Billetera digital" : "Tus cobros con Yape",
                 monto: resumen.ventasYape,
                 valorClase: "text-purple-700",
-                bgClase: "bg-blue-900",
-                cardClase: "bg-linear-to-br from-purple-100/85 via-purple/90 to-purple/95 border-white/95",
+                cardClase:
+                  "bg-linear-to-br from-purple-100/85 via-purple/90 to-purple/95 border-white/95",
               },
               {
                 metodoId: "plin",
                 claveGasto: "plin",
                 label: "Plin",
-                sub: "Billetera digital",
+                sub: esAdmin ? "Billetera digital" : "Tus cobros con Plin",
                 monto: resumen.ventasPlin,
                 valorClase: "text-cyan-700",
-                bgClase: "bg-blue-900",
-                cardClase: "bg-linear-to-br from-cyan-100/85 via-cyan/90 to-cyan/95 border-white/95",
+                cardClase:
+                  "bg-linear-to-br from-cyan-100/85 via-cyan/90 to-cyan/95 border-white/95",
               },
               {
                 metodoId: "dale",
                 claveGasto: "dale",
                 label: "Dale",
-                sub: "Pago digital",
+                sub: esAdmin ? "Pago digital" : "Tus cobros con Dale",
                 monto: resumen.ventasDale,
                 valorClase: "text-slate-700",
-                bgClase: "bg-blue-900",
-                cardClase: "bg-linear-to-br from-indigo-100/85 via-indigo/90 to-indigo/95 border-white/95",
+                cardClase:
+                  "bg-linear-to-br from-indigo-100/85 via-indigo/90 to-indigo/95 border-white/95",
               },
               {
                 metodoId: "sip",
                 claveGasto: "sip",
                 label: "SIP",
-                sub: "Pago digital",
+                sub: esAdmin ? "Pago digital" : "Tus cobros con SIP",
                 monto: resumen.ventasSip,
                 valorClase: "text-sky-700",
-                bgClase: "bg-blue-900",
-                cardClase: "bg-linear-to-br from-sky-100/85 via-sky/90 to-sky/95 border-white/95",
+                cardClase:
+                  "bg-linear-to-br from-sky-100/85 via-sky/90 to-sky/95 border-white/95",
               },
-              /* {
-                metodoId: "otros",
-                claveGasto: "otros",
-                label: "Otros Pagos",
-                sub: "Transferencias u otros",
-                monto: resumen.ventasOtros,
-                valorClase: "text-[#1c273a]",
-                cardClase: "bg-white/85 border-white/95",
-              }, */
             ] as const
           ).map((item) => {
             const gastoDelMedio =
@@ -1624,24 +1699,17 @@ export default function CajaView() {
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-full bg-white/95 border border-white flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
-                    {item.metodoId === "otros" ? (
-                      <Wallet
-                        className="w-4 h-4 text-slate-600"
-                        strokeWidth={1.6}
-                      />
-                    ) : (
-                      <IconoMetodoPago
-                        metodo={item.metodoId as MetodoPago}
-                        className="w-6 h-6"
-                      />
-                    )}
+                    <IconoMetodoPago
+                      metodo={item.metodoId as MetodoPago}
+                      className="w-6 h-6"
+                    />
                   </div>
                   <span className="text-base font-semibold text-slate-600 truncate">
                     {item.label}
                   </span>
                 </div>
 
-                <div className={`space-y-1 min-w-0`}>
+                <div className="space-y-1 min-w-0">
                   <p
                     className={`text-xl sm:text-2xl font-bold tracking-tight truncate ${item.valorClase}`}
                   >
@@ -1676,7 +1744,7 @@ export default function CajaView() {
                 -S/ {resumen.gastosEfectivo.toFixed(2)}
               </p>
               <p className="text-[11px] text-slate-400 truncate">
-                Descontado de caja
+                {esAdmin ? "Descontado de caja" : "Tus gastos en efectivo"}
               </p>
             </div>
           </div>
@@ -1697,7 +1765,7 @@ export default function CajaView() {
                 -S/ {resumen.gastosDigitales.toFixed(2)}
               </p>
               <p className="text-[11px] text-slate-400 truncate">
-                Digitales / otros
+                {esAdmin ? "Digitales / otros" : "Tus gastos digitales"}
               </p>
             </div>
           </div>

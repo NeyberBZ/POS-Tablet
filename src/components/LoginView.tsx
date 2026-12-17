@@ -16,6 +16,11 @@ const MAX_PIN = 6;
 const EMPLEADOS_CACHE_KEY = "pos_empleados_login_cache";
 const DIGITOS_BASE = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
+function esCajeroVisible(emp: EmpleadoLogin): boolean {
+  const rolNormalizado = (emp.rol ?? "").trim().toLowerCase();
+  return rolNormalizado !== "admin";
+}
+
 function barajarDigitos(): string[] {
   const copia = [...DIGITOS_BASE];
   for (let i = copia.length - 1; i > 0; i--) {
@@ -29,7 +34,8 @@ export default function LoginView() {
   const [empleados, setEmpleados] = useState<EmpleadoLogin[]>(() => {
     try {
       const raw = sessionStorage.getItem(EMPLEADOS_CACHE_KEY);
-      return raw ? JSON.parse(raw) : [];
+      const parsed = raw ? (JSON.parse(raw) as EmpleadoLogin[]) : [];
+      return Array.isArray(parsed) ? parsed.filter(esCajeroVisible) : [];
     } catch {
       return [];
     }
@@ -53,15 +59,20 @@ export default function LoginView() {
           .from("usuarios_pos")
           .select("id, nombre, email, rol")
           .eq("activo", true)
+          .neq("rol", "admin")
           .order("nombre", { ascending: true });
 
-        if (!queryError && Array.isArray(data) && data.length > 0) {
+        if (!queryError && Array.isArray(data)) {
+          const soloCajeros = data.filter(esCajeroVisible);
           if (cancelado) return;
-          setEmpleados(data);
+          setEmpleados(soloCajeros);
           try {
-            sessionStorage.setItem(EMPLEADOS_CACHE_KEY, JSON.stringify(data));
+            sessionStorage.setItem(
+              EMPLEADOS_CACHE_KEY,
+              JSON.stringify(soloCajeros),
+            );
           } catch {}
-          await guardarDatoLocal(EMPLEADOS_CACHE_KEY, data);
+          await guardarDatoLocal(EMPLEADOS_CACHE_KEY, soloCajeros);
           return;
         }
       } catch {
@@ -69,8 +80,8 @@ export default function LoginView() {
       }
 
       const localDb = await leerDatoLocal<EmpleadoLogin[]>(EMPLEADOS_CACHE_KEY);
-      if (!cancelado && Array.isArray(localDb) && localDb.length > 0) {
-        setEmpleados(localDb);
+      if (!cancelado && Array.isArray(localDb)) {
+        setEmpleados(localDb.filter(esCajeroVisible));
       }
     }
 
@@ -106,7 +117,7 @@ export default function LoginView() {
   const iniciarSesion = async () => {
     const correoLimpio = email.trim();
     if (!correoLimpio) {
-      setError("Selecciona un empleado o ingresa tu correo.");
+      setError("Selecciona un cajero o ingresa tu correo.");
       return;
     }
     if (pin.length < MIN_PIN || pin.length > MAX_PIN) {
@@ -159,6 +170,7 @@ export default function LoginView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [pin, email, verificando]);
 
+  const cajerosVisibles = empleados.filter(esCajeroVisible);
   const teclas = teclasAleatorias.slice(0, 9);
   const teclaInferior = teclasAleatorias[9] ?? "0";
 
@@ -175,19 +187,19 @@ export default function LoginView() {
               Desbloquear POS
             </h1>
             <p className="text-xs text-slate-500">
-              Elige tu usuario y marca tu PIN de 4 a 6 dígitos
+              Elige tu cajero y marca tu PIN de 4 a 6 dígitos
             </p>
           </div>
         </div>
 
-        {/* Lista de íconos de empleados con nombre */}
-        {empleados.length > 0 && (
+        {/* Lista de íconos de cajeros con nombre (sin admin) */}
+        {cajerosVisibles.length > 0 && (
           <div className="space-y-2">
             <p className="text-[11px] font-semibold text-slate-500 px-1">
-              Empleados
+              Cajeros
             </p>
             <div className="grid grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
-              {empleados.map((emp) => {
+              {cajerosVisibles.map((emp) => {
                 const seleccionado =
                   email.trim().toLowerCase() === emp.email.trim().toLowerCase();
 
@@ -222,13 +234,13 @@ export default function LoginView() {
           </div>
         )}
 
-        {cargandoEmpleados && empleados.length === 0 && (
+        {cargandoEmpleados && cajerosVisibles.length === 0 && (
           <p className="text-center text-[11px] text-slate-400">
-            Cargando empleados...
+            Cargando cajeros...
           </p>
         )}
 
-        {/* Correo (autocompletado al tocar un empleado o editable) */}
+        {/* Correo (autocompletado al tocar un cajero o editable para admin) */}
         <div className="relative">
           <Mail
             className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2"

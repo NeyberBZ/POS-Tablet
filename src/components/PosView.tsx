@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getCajaCache, setCajaCache, type SesionCaja } from "../lib/caja";
 import { cerrarSesion, getUsuarioActual } from "../lib/auth";
@@ -45,6 +45,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Download,
+  X,
 } from "lucide-react";
 
 export type { MetodoPago };
@@ -106,6 +107,34 @@ function resolverVendedorId(): string | null {
 function normalizarCategoria(cat?: string | null): string {
   const limpio = (cat ?? "").trim();
   return limpio.length > 0 ? limpio : "General";
+}
+
+function ordenarCategoriasUnicas(
+  listaCats: string[],
+  listaProds: ProductoVenta[],
+): string[] {
+  const mapaMinusculas = new Map<string, string>();
+  mapaMinusculas.set("general", "General");
+
+  for (const c of listaCats) {
+    const limpio = (c ?? "").trim();
+    if (limpio && !mapaMinusculas.has(limpio.toLowerCase())) {
+      mapaMinusculas.set(limpio.toLowerCase(), limpio);
+    }
+  }
+
+  for (const p of listaProds) {
+    const catProd = normalizarCategoria(p.categoria);
+    if (!mapaMinusculas.has(catProd.toLowerCase())) {
+      mapaMinusculas.set(catProd.toLowerCase(), catProd);
+    }
+  }
+
+  return Array.from(mapaMinusculas.values()).sort((a, b) => {
+    if (a === "General") return -1;
+    if (b === "General") return 1;
+    return a.localeCompare(b, "es", { sensitivity: "base" });
+  });
 }
 
 function coincideBusqueda(prod: ProductoVenta, termino: string): boolean {
@@ -236,11 +265,35 @@ export default function PosView() {
     () => !getCajaCache(),
   );
 
-  const subtotal = cart.reduce(
-    (acc, item) => acc + Number(item.precio_venta) * item.cantidad,
-    0,
+  const categoriasRef = useRef<string[]>(categorias);
+  const busquedaRef = useRef<string>(busqueda);
+  const filtroCategoriaRef = useRef<string>(filtroCategoria);
+
+  useEffect(() => {
+    categoriasRef.current = categorias;
+  }, [categorias]);
+
+  useEffect(() => {
+    busquedaRef.current = busqueda;
+  }, [busqueda]);
+
+  useEffect(() => {
+    filtroCategoriaRef.current = filtroCategoria;
+  }, [filtroCategoria]);
+
+  const subtotal = useMemo(
+    () =>
+      cart.reduce(
+        (acc, item) => acc + Number(item.precio_venta) * item.cantidad,
+        0,
+      ),
+    [cart],
   );
-  const totalItems = cart.reduce((acc, item) => acc + item.cantidad, 0);
+
+  const totalItems = useMemo(
+    () => cart.reduce((acc, item) => acc + item.cantidad, 0),
+    [cart],
+  );
 
   const montoEditadoNum = parsearMontoDecimal(montoTotalEditadoInput);
   const tieneMontoEditado =
@@ -291,29 +344,8 @@ export default function PosView() {
     listaCats: string[],
     listaProds: ProductoVenta[],
   ) {
-    const mapaMinusculas = new Map<string, string>();
-    mapaMinusculas.set("general", "General");
-
-    for (const c of listaCats) {
-      const limpio = (c ?? "").trim();
-      if (limpio && !mapaMinusculas.has(limpio.toLowerCase())) {
-        mapaMinusculas.set(limpio.toLowerCase(), limpio);
-      }
-    }
-
-    for (const p of listaProds) {
-      const catProd = normalizarCategoria(p.categoria);
-      if (!mapaMinusculas.has(catProd.toLowerCase())) {
-        mapaMinusculas.set(catProd.toLowerCase(), catProd);
-      }
-    }
-
-    const ordenadas = Array.from(mapaMinusculas.values()).sort((a, b) => {
-      if (a === "General") return -1;
-      if (b === "General") return 1;
-      return a.localeCompare(b, "es", { sensitivity: "base" });
-    });
-
+    const ordenadas = ordenarCategoriasUnicas(listaCats, listaProds);
+    categoriasRef.current = ordenadas;
     setCategorias(ordenadas);
     try {
       sessionStorage.setItem(CATS_CACHE_KEY, JSON.stringify(ordenadas));
@@ -327,7 +359,7 @@ export default function PosView() {
       sessionStorage.setItem(PRODS_CACHE_KEY, JSON.stringify(lista));
     } catch {}
     await guardarDatoLocal(PRODS_CACHE_KEY, lista);
-    await persistirCategorias(categorias, lista);
+    await persistirCategorias(categoriasRef.current, lista);
   }
 
   async function persistirTopIds(ids: string[]) {
@@ -363,6 +395,17 @@ export default function PosView() {
       }
       return siguiente;
     });
+  }
+
+  async function limpiarTicketTrasCobro() {
+    setCart([]);
+    await persistirCarrito([]);
+    setExpandirTicket(false);
+    setMontoTotalEditadoInput("");
+    try {
+      sessionStorage.removeItem("caja_resumen_cache");
+      sessionStorage.removeItem("stock_productos_cache");
+    } catch {}
   }
 
   async function sincronizarPos() {
@@ -475,14 +518,15 @@ export default function PosView() {
       setMostrarPrecioProducto(leerMostrarPrecioCache());
 
       const localProds = await consultarProductosOffline(
-        busqueda,
-        filtroCategoria,
+        busquedaRef.current,
+        filtroCategoriaRef.current,
       );
       if (localProds.length > 0) {
         setProductos(localProds);
       }
       const localCats = await leerDatoLocal<string[]>(CATS_CACHE_KEY);
       if (Array.isArray(localCats) && localCats.length > 0) {
+        categoriasRef.current = localCats;
         setCategorias(localCats);
       }
       const localImgs = await leerDatoLocal<Record<string, string>>(
@@ -604,7 +648,7 @@ export default function PosView() {
               );
             } catch {}
             guardarDatoLocal(PRODS_CACHE_KEY, siguiente);
-            persistirCategorias(categorias, siguiente);
+            persistirCategorias(categoriasRef.current, siguiente);
             ajustarCarritoConStock(siguiente);
             return siguiente;
           });
@@ -754,10 +798,7 @@ export default function PosView() {
       customClass: SWAL_PAYNO_CUSTOM_CLASS,
     });
     if (res.isConfirmed) {
-      setCart([]);
-      await persistirCarrito([]);
-      setExpandirTicket(false);
-      setMontoTotalEditadoInput("");
+      await limpiarTicketTrasCobro();
       toast.success("Ticket vaciado.");
     }
   }
@@ -868,13 +909,7 @@ export default function PosView() {
       const errRpc = resStock.find((r) => r.error)?.error;
       if (errRpc) throw errRpc;
 
-      sessionStorage.removeItem("caja_resumen_cache");
-      sessionStorage.removeItem("stock_productos_cache");
-
-      setCart([]);
-      await persistirCarrito([]);
-      setExpandirTicket(false);
-      setMontoTotalEditadoInput("");
+      await limpiarTicketTrasCobro();
       setModoOffline(false);
       await sincronizarPos();
 
@@ -915,13 +950,7 @@ export default function PosView() {
       });
 
       await descontarStockLocal();
-      sessionStorage.removeItem("caja_resumen_cache");
-      sessionStorage.removeItem("stock_productos_cache");
-
-      setCart([]);
-      await persistirCarrito([]);
-      setExpandirTicket(false);
-      setMontoTotalEditadoInput("");
+      await limpiarTicketTrasCobro();
 
       if (sinRed) {
         setModoOffline(true);
@@ -942,31 +971,17 @@ export default function PosView() {
 
   const q = busqueda.trim();
 
-  const opcionesCategoria = (() => {
-    const mapa = new Map<string, string>();
-    mapa.set("general", "General");
-    for (const c of categorias) {
-      const limpio = (c ?? "").trim();
-      if (limpio && !mapa.has(limpio.toLowerCase())) {
-        mapa.set(limpio.toLowerCase(), limpio);
-      }
-    }
-    for (const p of productos) {
-      const catProd = normalizarCategoria(p.categoria);
-      if (!mapa.has(catProd.toLowerCase())) {
-        mapa.set(catProd.toLowerCase(), catProd);
-      }
-    }
-    const ordenadas = Array.from(mapa.values()).sort((a, b) => {
-      if (a === "General") return -1;
-      if (b === "General") return 1;
-      return a.localeCompare(b, "es", { sensitivity: "base" });
-    });
-    return ["Todas", ...ordenadas];
-  })();
+  const opcionesCategoria = useMemo(
+    () => ["Todas", ...ordenarCategoriasUnicas(categorias, productos)],
+    [categorias, productos],
+  );
 
-  const filtrados = productos.filter(
-    (p) => coincideCategoria(p, filtroCategoria) && coincideBusqueda(p, q),
+  const filtrados = useMemo(
+    () =>
+      productos.filter(
+        (p) => coincideCategoria(p, filtroCategoria) && coincideBusqueda(p, q),
+      ),
+    [productos, filtroCategoria, q],
   );
 
   return (
@@ -1083,8 +1098,18 @@ export default function PosView() {
             placeholder="Buscar producto o SKU..."
             value={busqueda}
             onChange={(e) => manejarBusqueda(e.target.value)}
-            className="w-full pl-11 pr-4 py-3.5 rounded-full bg-white/85 backdrop-blur-md border border-white shadow-xs text-sm text-[#1c273a] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
+            className="w-full pl-11 pr-10 py-3.5 rounded-full bg-white/85 backdrop-blur-md border border-white shadow-xs text-sm text-[#1c273a] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3B5277]/30"
           />
+          {busqueda && (
+            <button
+              type="button"
+              onClick={() => manejarBusqueda("")}
+              aria-label="Limpiar búsqueda"
+              className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 transition"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          )}
         </div>
 
         {/* Filtro por categoría con imagen_url o ícono de respaldo */}
@@ -1345,7 +1370,7 @@ export default function PosView() {
 
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/60">
                 <div className="min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-500">
+                  <span className="block text-xl font-bold text-blue-900">
                     Total a cobrar
                   </span>
                   {tieneMontoEditado && (
@@ -1356,7 +1381,7 @@ export default function PosView() {
                 </div>
 
                 {permitirEditarTotal ? (
-                  <div className="flex items-baseline gap-1 rounded-2xl bg-white px-3 py-1.5 border border-[#3B5277]/40 focus-within:ring-2 focus-within:ring-[#3B5277]/30 w-36">
+                  <div className="flex items-baseline gap-1 rounded-2xl bg-white px-3 py-1.5 border-2 border-blue/90 focus-within:ring-2 focus-within:ring-[#3B5277]/30 w-36">
                     <span className="text-xs font-semibold text-slate-400">
                       S/
                     </span>
@@ -1378,7 +1403,7 @@ export default function PosView() {
                           setMontoTotalEditadoInput(parsed.toFixed(2));
                         }
                       }}
-                      className="w-full bg-transparent text-lg font-bold text-right text-[#1c273a] focus:outline-none"
+                      className="w-full bg-transparent text-lg font-bold text-right text-slate-900 focus:outline-none"
                     />
                   </div>
                 ) : (
