@@ -992,6 +992,12 @@ export default function CajaView() {
                 Historial de Aperturas y Cierres
               </h2>
             </div>
+            <a
+              href="/historial-caja"
+              className="px-3 py-1.5 rounded-full bg-[#1c273a] hover:bg-[#2f4364] text-white text-[11px] font-semibold transition"
+            >
+              Ver calendario
+            </a>
             <button
               type="button"
               onClick={() => setMostrarHistorial(false)}

@@ -1,6 +1,6 @@
 {
   "name": "POS — Punto de Venta",
-  "short_name": "POS",
+  "short_name": "PayMent",
   "description": "Punto de venta, almacén, gastos y control de caja",
   "start_url": "/",
   "scope": "/",

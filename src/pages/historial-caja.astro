@@ -1,0 +1,8 @@
+---
+import AppLayout from "../layouts/AppLayout.astro";
+import HistorialCajaView from "../components/HistorialCajaView";
+---
+
+<AppLayout title="Historial de Caja" activeTab="caja">
+  <HistorialCajaView client:load />
+</AppLayout>
