@@ -3,6 +3,12 @@ import { supabase } from "../lib/supabase";
 import { getCajaCache, setCajaCache, type SesionCaja } from "../lib/caja";
 import { cerrarSesion, getUsuarioActual } from "../lib/auth";
 import {
+  encolarOperacionOffline,
+  guardarDatoLocal,
+  leerDatoLocal,
+} from "../lib/offlineDb";
+import { sincronizarColaOffline } from "../lib/syncOffline";
+import {
   METODOS_PAGO,
   IconoMetodoPago,
   obtenerEtiquetaMetodo,
@@ -19,6 +25,7 @@ import {
   Pencil,
   Trash2,
   X,
+  WifiOff,
 } from "lucide-react";
 
 interface Gasto {
@@ -27,6 +34,7 @@ interface Gasto {
   monto: number;
   categoria: string;
   metodo_pago?: string | null;
+  usuario_id?: string | null;
   created_at: string;
 }
 
@@ -48,13 +56,42 @@ const SWAL_GASTO_CUSTOM_CLASS = {
     "px-4 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition active:scale-95 cursor-pointer",
 };
 
+function estaSinConexion(): boolean {
+  return typeof navigator !== "undefined" ? !navigator.onLine : false;
+}
+
+function esErrorDeRed(err: unknown): boolean {
+  if (estaSinConexion()) return true;
+  if (!err || typeof err !== "object") return false;
+
+  const e = err as { name?: string; message?: string };
+  const msg = String(e.message || "").toLowerCase();
+  return (
+    msg === "offline" ||
+    e.name === "TypeError" ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("load failed") ||
+    msg.includes("fetch")
+  );
+}
+
+function obtenerMensajeError(err: unknown): string {
+  if (!err || typeof err !== "object") return "Error inesperado de Supabase.";
+  const e = err as { message?: string; details?: string; code?: string };
+  const base = e.message || "Error al operar con Supabase.";
+  return e.code ? `${base} (${e.code})` : base;
+}
+
 function leerGastosCache(cajaId?: string): Gasto[] {
   if (!cajaId) return [];
   try {
     const raw = sessionStorage.getItem(GASTOS_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return parsed.cajaId === cajaId ? parsed.items : [];
+    return parsed.cajaId === cajaId && Array.isArray(parsed.items)
+      ? parsed.items
+      : [];
   } catch {
     return [];
   }
@@ -66,9 +103,20 @@ function guardarGastosCache(cajaId: string, items: Gasto[]) {
   } catch {}
 }
 
+function limpiarCachesResumen(usuarioId?: string | null) {
+  try {
+    sessionStorage.removeItem(CAJA_RESUMEN_CACHE_KEY);
+    sessionStorage.removeItem(`${CAJA_RESUMEN_CACHE_KEY}_admin`);
+    if (usuarioId) {
+      sessionStorage.removeItem(`${CAJA_RESUMEN_CACHE_KEY}_user_${usuarioId}`);
+    }
+  } catch {}
+}
+
 export default function GastosView() {
   const usuario = getUsuarioActual();
   const esAdmin = usuario?.rol === "admin";
+  const usuarioId = usuario?.id ?? null;
 
   const [sesion, setSesion] = useState<SesionCaja | null>(() => getCajaCache());
   const [cargandoCaja, setCargandoCaja] = useState<boolean>(
@@ -76,6 +124,9 @@ export default function GastosView() {
   );
   const [gastos, setGastos] = useState<Gasto[]>(() =>
     leerGastosCache(getCajaCache()?.id),
+  );
+  const [modoOffline, setModoOffline] = useState<boolean>(() =>
+    estaSinConexion(),
   );
 
   // Estado registro nuevo gasto
@@ -94,29 +145,80 @@ export default function GastosView() {
   const [guardandoEdicion, setGuardandoEdicion] = useState(false);
   const [eliminandoId, setEliminandoId] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function sincronizarTodo() {
-      try {
-        const { data, error } = await supabase.rpc("obtener_gastos_turno");
-        if (error || !data) return;
-
-        setSesion(data.caja);
-        setCajaCache(data.caja);
-
-        if (data.caja) {
-          const lista: Gasto[] = data.gastos || [];
-          setGastos(lista);
-          guardarGastosCache(data.caja.id, lista);
-        } else {
-          setGastos([]);
-          sessionStorage.removeItem(GASTOS_CACHE_KEY);
-        }
-      } finally {
-        setCargandoCaja(false);
+  async function cargarRespaldoLocal() {
+    const localCaja = await leerDatoLocal<SesionCaja>("pos_sesion_cache");
+    if (localCaja) {
+      setSesion(localCaja);
+      setCajaCache(localCaja);
+      const localGastos = await leerDatoLocal<Gasto[]>(
+        `${GASTOS_CACHE_KEY}_${localCaja.id}`,
+      );
+      if (Array.isArray(localGastos)) {
+        setGastos(localGastos);
       }
     }
+  }
 
+  async function sincronizarTodo() {
+    const sinRedInicial = estaSinConexion();
+    setModoOffline(sinRedInicial);
+
+    try {
+      if (sinRedInicial) throw new Error("OFFLINE");
+
+      try {
+        await sincronizarColaOffline();
+      } catch (syncErr) {
+        console.warn("Cola offline con advertencia al sincronizar:", syncErr);
+      }
+
+      const { data, error } = await supabase.rpc("obtener_gastos_turno");
+      if (error || !data) throw error || new Error("RPC_GASTOS_ERROR");
+
+      const cajaActiva = (data.caja ?? null) as SesionCaja | null;
+      setSesion(cajaActiva);
+      setCajaCache(cajaActiva);
+      await guardarDatoLocal("pos_sesion_cache", cajaActiva);
+
+      if (cajaActiva) {
+        const lista: Gasto[] = Array.isArray(data.gastos) ? data.gastos : [];
+        setGastos(lista);
+        guardarGastosCache(cajaActiva.id, lista);
+        await guardarDatoLocal(`${GASTOS_CACHE_KEY}_${cajaActiva.id}`, lista);
+      } else {
+        setGastos([]);
+        sessionStorage.removeItem(GASTOS_CACHE_KEY);
+      }
+      setModoOffline(false);
+    } catch (err) {
+      console.error("Error sincronizando gastos:", err);
+      const sinRed = esErrorDeRed(err);
+      setModoOffline(sinRed);
+      await cargarRespaldoLocal();
+
+      if (!sinRed) {
+        toast.error(`Error al cargar gastos: ${obtenerMensajeError(err)}`);
+      }
+    } finally {
+      setCargandoCaja(false);
+    }
+  }
+
+  useEffect(() => {
     sincronizarTodo();
+
+    const onOnline = () => sincronizarTodo();
+    const onOffline = () => setModoOffline(true);
+
+    window.addEventListener("pos:sync-offline", onOnline);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    return () => {
+      window.removeEventListener("pos:sync-offline", onOnline);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
   }, []);
 
   useEffect(() => {
@@ -130,14 +232,13 @@ export default function GastosView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [gastoEditando, guardandoEdicion]);
 
-  function actualizarGastosYCache(nuevaLista: Gasto[]) {
+  async function actualizarGastosYCache(nuevaLista: Gasto[]) {
     setGastos(nuevaLista);
     if (sesion?.id) {
       guardarGastosCache(sesion.id, nuevaLista);
+      await guardarDatoLocal(`${GASTOS_CACHE_KEY}_${sesion.id}`, nuevaLista);
     }
-    try {
-      sessionStorage.removeItem(CAJA_RESUMEN_CACHE_KEY);
-    } catch {}
+    limpiarCachesResumen(usuarioId);
   }
 
   async function registrarGasto(e: React.FormEvent) {
@@ -148,35 +249,94 @@ export default function GastosView() {
     const valor = parseFloat(monto);
     if (!descLimpia || isNaN(valor) || valor <= 0) return;
 
+    const createdAt = new Date().toISOString();
+    const esCajaOffline = String(sesion.id).startsWith("offline-");
+
     setGuardando(true);
     try {
+      if (estaSinConexion()) {
+        throw new Error("OFFLINE");
+      }
+
       const { data: nuevo, error } = await supabase
         .from("gastos")
         .insert({
-          sesion_caja_id: sesion.id,
+          sesion_caja_id: esCajaOffline ? null : sesion.id,
+          usuario_id: usuarioId,
           descripcion: descLimpia,
           monto: valor,
           categoria,
           metodo_pago: metodoPago,
+          created_at: createdAt,
         })
-        .select("id, descripcion, monto, categoria, metodo_pago, created_at")
+        .select(
+          "id, descripcion, monto, categoria, metodo_pago, usuario_id, created_at",
+        )
         .single();
 
       if (error) throw error;
 
-      if (nuevo) {
-        actualizarGastosYCache([nuevo, ...gastos]);
-      }
+      const filaNueva: Gasto = nuevo ?? {
+        id: `tmp-${Date.now()}`,
+        descripcion: descLimpia,
+        monto: valor,
+        categoria,
+        metodo_pago: metodoPago,
+        usuario_id: usuarioId,
+        created_at: createdAt,
+      };
 
+      await actualizarGastosYCache([filaNueva, ...gastos]);
       setDescripcion("");
       setMonto("");
       setMetodoPago("efectivo");
+      setModoOffline(false);
       toast.success(
         `Gasto registrado (${obtenerEtiquetaMetodo(metodoPago)}): S/ ${valor.toFixed(2)}`,
       );
     } catch (err) {
-      console.error(err);
-      toast.error("Error al registrar el gasto. Intenta nuevamente.");
+      console.error("Error al registrar gasto:", err);
+      const sinRed = esErrorDeRed(err);
+
+      if (sinRed) {
+        await encolarOperacionOffline({
+          tipo: "INSERT_GASTO",
+          created_at: createdAt,
+          payload: {
+            sesion_caja_id: sesion.id,
+            usuario_id: usuarioId,
+            descripcion: descLimpia,
+            categoria,
+            monto: valor,
+            metodo_pago: metodoPago,
+            created_at: createdAt,
+          },
+        });
+
+        const gastoOffline: Gasto = {
+          id: `offline-gasto-${Date.now()}`,
+          descripcion: descLimpia,
+          monto: valor,
+          categoria,
+          metodo_pago: metodoPago,
+          usuario_id: usuarioId,
+          created_at: createdAt,
+        };
+
+        await actualizarGastosYCache([gastoOffline, ...gastos]);
+        setDescripcion("");
+        setMonto("");
+        setMetodoPago("efectivo");
+        setModoOffline(true);
+        toast.warning(
+          `Gasto guardado sin conexión (S/ ${valor.toFixed(2)}). Se sincronizará al reconectar.`,
+        );
+      } else {
+        setModoOffline(false);
+        toast.error(
+          `No se pudo guardar el gasto: ${obtenerMensajeError(err)}`,
+        );
+      }
     } finally {
       setGuardando(false);
     }
@@ -228,7 +388,9 @@ export default function GastosView() {
           metodo_pago: editMetodoPago,
         })
         .eq("id", gastoEditando.id)
-        .select("id, descripcion, monto, categoria, metodo_pago, created_at")
+        .select(
+          "id, descripcion, monto, categoria, metodo_pago, usuario_id, created_at",
+        )
         .single();
 
       if (error) throw error;
@@ -244,12 +406,14 @@ export default function GastosView() {
       const nuevaLista = gastos.map((item) =>
         item.id === gastoEditando.id ? filaFinal : item,
       );
-      actualizarGastosYCache(nuevaLista);
+      await actualizarGastosYCache(nuevaLista);
       cancelarEdicion();
       toast.success("Gasto actualizado.");
     } catch (err) {
       console.error(err);
-      toast.error("No se pudo actualizar el gasto.");
+      toast.error(
+        `No se pudo actualizar el gasto: ${obtenerMensajeError(err)}`,
+      );
     } finally {
       setGuardandoEdicion(false);
     }
@@ -286,14 +450,16 @@ export default function GastosView() {
       if (error) throw error;
 
       const nuevaLista = gastos.filter((item) => item.id !== gasto.id);
-      actualizarGastosYCache(nuevaLista);
+      await actualizarGastosYCache(nuevaLista);
       if (gastoEditando?.id === gasto.id) {
         cancelarEdicion();
       }
       toast.success("Gasto eliminado.");
     } catch (err) {
       console.error(err);
-      toast.error("No se pudo eliminar el gasto.");
+      toast.error(
+        `No se pudo eliminar el gasto: ${obtenerMensajeError(err)}`,
+      );
     } finally {
       setEliminandoId(null);
     }
@@ -304,13 +470,20 @@ export default function GastosView() {
   return (
     <div className="max-w-2xl mx-auto space-y-5">
       {/* Header estilo Payno */}
-      <div className="flex justify-between items-center">
+      <div className="flex justify-between items-center gap-2">
         <div>
           <p className="text-xs text-slate-500">Salidas de Caja</p>
           <h1 className="text-xl font-bold text-[#1c273a]">Gastos del Turno</h1>
         </div>
 
         <div className="flex items-center gap-2">
+          {modoOffline && (
+            <span className="px-3 py-1.5 rounded-full bg-amber-50/90 border border-amber-200/80 text-xs font-semibold text-amber-700 inline-flex items-center gap-1">
+              <WifiOff className="w-3.5 h-3.5" strokeWidth={1.6} />
+              Offline
+            </span>
+          )}
+
           <span className="payno-card px-3.5 py-1.5 rounded-full text-xs font-semibold text-red-600">
             {gastos.length} registro(s) · S/ {totalGastos.toFixed(2)}
           </span>
@@ -365,7 +538,6 @@ export default function GastosView() {
             />
           </div>
 
-          {/* Categoría del gasto */}
           <div className="space-y-1.5">
             <span className="block text-[11px] font-semibold text-slate-500 px-1">
               Categoría
@@ -388,7 +560,6 @@ export default function GastosView() {
             </div>
           </div>
 
-          {/* Origen del dinero: Efectivo o Billeteras digitales */}
           <div className="space-y-1.5">
             <span className="block text-[11px] font-semibold text-slate-500 px-1">
               ¿De dónde sale el dinero?

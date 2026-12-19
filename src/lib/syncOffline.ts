@@ -1,168 +1,305 @@
 import { supabase } from "./supabase";
-import { getUsuarioActual } from "./auth";
 import {
-  eliminarDeColaOffline,
-  obtenerColaOffline,
-  type AccionOffline,
+  actualizarOperacionOffline,
+  eliminarOperacionOffline,
+  guardarDatoLocal,
+  leerColaOffline,
+  type OperacionOffline,
 } from "./offlineDb";
+import { setCajaCache, type SesionCaja } from "./caja";
 
-let sincronizando = false;
-
-function resolverUsuarioId(payloadUsuarioId?: string | null): string | null {
-  if (payloadUsuarioId && String(payloadUsuarioId).trim().length > 0) {
-    return String(payloadUsuarioId).trim();
-  }
-
-  const actual = getUsuarioActual();
-  if (actual?.id && String(actual.id).trim().length > 0) {
-    return String(actual.id).trim();
-  }
-
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("pos_usuario_activo");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.id && String(parsed.id).trim().length > 0) {
-          return String(parsed.id).trim();
-        }
-      }
-    } catch {}
-  }
-
-  return null;
+interface DetalleVentaPayload {
+  producto_id: string;
+  nombre?: string;
+  cantidad: number;
+  precio_unitario: number;
 }
 
-async function ejecutarOperacion(op: AccionOffline): Promise<void> {
-  if (op.tipo === "INSERT_GASTO") {
-    const { error } = await supabase.from("gastos").insert({
-      sesion_caja_id: op.payload.sesion_caja_id,
-      descripcion: op.payload.descripcion,
-      monto: op.payload.monto,
-      categoria: op.payload.categoria,
-    });
-    if (error) throw error;
-    return;
-  }
+export interface ResultadoSyncOffline {
+  procesadas: number;
+  pendientes: number;
+  enRevision: number;
+}
 
-  if (op.tipo === "AJUSTE_STOCK") {
-    const { error } = await supabase.rpc("ajustar_stock_manual", {
-      p_producto_id: op.payload.p_producto_id,
-      p_nuevo_stock: op.payload.p_nuevo_stock,
-      p_diferencia: op.payload.p_diferencia,
-      p_motivo: op.payload.p_motivo,
-    });
-    if (error) throw error;
-    return;
-  }
+const PRIORIDAD_TIPO: Record<OperacionOffline["tipo"], number> = {
+  ABRIR_CAJA: 1,
+  INSERT_VENTA: 2,
+  INSERT_GASTO: 2,
+  CERRAR_CAJA: 3,
+};
 
-  if (op.tipo === "INSERT_VENTA") {
-    const usuarioId = resolverUsuarioId(op.payload.usuario_id);
+let syncEnCurso: Promise<ResultadoSyncOffline> | null = null;
 
-    const { data: venta, error: errVenta } = await supabase
-      .from("ventas")
+function esErrorNoReintentable(err: unknown): boolean {
+  const msg = String((err as { message?: string; code?: string })?.message || "")
+    .toLowerCase();
+  const code = String((err as { code?: string })?.code || "");
+
+  return (
+    code === "23503" || // foreign key violation (ej. producto o sesión inexistente)
+    code === "22P02" || // invalid uuid
+    msg.includes("stock insuficiente") ||
+    msg.includes("insufficient_stock")
+  );
+}
+
+function resolverSesionId(
+  sesionIdRaw: unknown,
+  mapaSesiones: Map<string, string>,
+): string | null {
+  if (typeof sesionIdRaw !== "string" || !sesionIdRaw.trim()) return null;
+  const limpio = sesionIdRaw.trim();
+  return mapaSesiones.get(limpio) ?? limpio;
+}
+
+async function syncAbrirCaja(
+  op: OperacionOffline,
+  mapaSesiones: Map<string, string>,
+): Promise<void> {
+  const payload = op.payload;
+  const cajaOfflineId =
+    typeof payload.caja_offline_id === "string" ? payload.caja_offline_id : null;
+
+  const { data: existente } = await supabase
+    .from("sesiones_caja")
+    .select("id, fecha_apertura, monto_inicial, estado, abierta_por")
+    .eq("client_tx_id", op.client_tx_id)
+    .maybeSingle();
+
+  let sesionRemota = existente as SesionCaja | null;
+
+  if (!sesionRemota) {
+    const { data, error } = await supabase
+      .from("sesiones_caja")
       .insert({
-        sesion_caja_id: op.payload.sesion_caja_id,
-        usuario_id: usuarioId,
-        descuento: Number(op.payload.descuento) || 0,
-        total: op.payload.total,
-        metodo_pago: op.payload.metodo_pago,
+        client_tx_id: op.client_tx_id,
+        monto_inicial: Number(payload.monto_inicial) || 0,
+        estado: "abierta",
+        abierta_por: (payload.abierta_por as string | null) ?? null,
+        fecha_apertura:
+          (payload.fecha_apertura as string | undefined) ||
+          new Date().toISOString(),
       })
-      .select("id")
+      .select("id, fecha_apertura, monto_inicial, estado, abierta_por")
       .single();
 
-    if (errVenta || !venta) throw errVenta;
-
-    const detalles = op.payload.detalles.map((d) => ({
-      venta_id: venta.id,
-      producto_id: d.producto_id,
-      cantidad: d.cantidad,
-      precio_unitario: d.precio_unitario,
-    }));
-
-    const resultados = await Promise.all([
-      supabase.from("detalle_ventas").insert(detalles),
-      ...op.payload.detalles.map((d) =>
-        supabase.rpc("descontar_stock", {
-          p_id: d.producto_id,
-          p_cantidad: d.cantidad,
-        }),
-      ),
-    ]);
-
-    const errorSecundario = resultados.find((r) => r.error)?.error;
-    if (errorSecundario) throw errorSecundario;
+    if (error) throw error;
+    sesionRemota = data as SesionCaja;
   }
 
-  if (op.tipo === "UPDATE_PRODUCTO") {
-    const { error } = await supabase
-      .from("productos")
-      .update({
-        sku: op.payload.sku,
-        nombre: op.payload.nombre,
-        categoria: op.payload.categoria,
-        precio_venta: op.payload.precio_venta,
-        costo: op.payload.costo,
-        stock_minimo: op.payload.stock_minimo,
-        imagen_url: op.payload.imagen_url,
-      })
-      .eq("id", op.payload.id);
-    if (error) throw error;
-    return;
+  if (cajaOfflineId && sesionRemota?.id) {
+    mapaSesiones.set(cajaOfflineId, sesionRemota.id);
   }
-
-  if (op.tipo === "DELETE_PRODUCTO") {
-    const { error } = await supabase
-      .from("productos")
-      .update({ activo: false })
-      .eq("id", op.payload.id);
-    if (error) throw error;
-    return;
+  if (sesionRemota?.id) {
+    setCajaCache(sesionRemota);
+    await guardarDatoLocal("pos_sesion_cache", sesionRemota);
   }
 }
 
-export async function sincronizarColaOffline(): Promise<number> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return 0;
-  if (sincronizando) return 0;
+async function syncVentaIdempotente(
+  op: OperacionOffline,
+  mapaSesiones: Map<string, string>,
+): Promise<void> {
+  const payload = op.payload;
+  const sesionId = resolverSesionId(payload.sesion_caja_id, mapaSesiones);
+  if (!sesionId || sesionId.startsWith("offline-")) {
+    throw new Error("SESION_CAJA_PENDIENTE");
+  }
 
-  sincronizando = true;
-  let procesados = 0;
+  const detalles = Array.isArray(payload.detalles)
+    ? (payload.detalles as DetalleVentaPayload[])
+    : [];
 
-  try {
-    const pendientes = await obtenerColaOffline();
-    for (const op of pendientes) {
-      if (!op.id) continue;
+  // 1. Intento idempotente por client_tx_id
+  const { error: upsertError } = await supabase.from("ventas").upsert(
+    {
+      client_tx_id: op.client_tx_id,
+      sesion_caja_id: sesionId,
+      usuario_id: (payload.usuario_id as string | null) ?? null,
+      descuento: Number(payload.descuento) || 0,
+      total: Number(payload.total) || 0,
+      metodo_pago: String(payload.metodo_pago || "efectivo"),
+      created_at:
+        (payload.created_at as string | undefined) || new Date().toISOString(),
+    },
+    { onConflict: "client_tx_id", ignoreDuplicates: true },
+  );
+
+  if (upsertError) throw upsertError;
+
+  const { data: ventaRow, error: fetchError } = await supabase
+    .from("ventas")
+    .select("id")
+    .eq("client_tx_id", op.client_tx_id)
+    .single();
+
+  if (fetchError || !ventaRow) {
+    throw fetchError || new Error("VENTA_NO_ENCONTRADA_TRAS_UPSERT");
+  }
+
+  // 2. Evitar duplicar detalle_ventas y descontar stock si ya existían
+  const { data: detallesExistentes } = await supabase
+    .from("detalle_ventas")
+    .select("id")
+    .eq("venta_id", ventaRow.id)
+    .limit(1);
+
+  const yaTeníaDetalles =
+    Array.isArray(detallesExistentes) && detallesExistentes.length > 0;
+
+  if (!yaTeníaDetalles && detalles.length > 0) {
+    const { error: errDetalle } = await supabase.from("detalle_ventas").insert(
+      detalles.map((d) => ({
+        venta_id: ventaRow.id,
+        producto_id: d.producto_id,
+        cantidad: Number(d.cantidad) || 0,
+        precio_unitario: Number(d.precio_unitario) || 0,
+      })),
+    );
+    if (errDetalle) throw errDetalle;
+
+    for (const d of detalles) {
+      const { error: errStock } = await supabase.rpc("descontar_stock", {
+        p_id: d.producto_id,
+        p_cantidad: Number(d.cantidad) || 0,
+      });
+      if (errStock) throw errStock;
+    }
+  }
+}
+
+async function syncGastoIdempotente(
+  op: OperacionOffline,
+  mapaSesiones: Map<string, string>,
+): Promise<void> {
+  const payload = op.payload;
+  const sesionId = resolverSesionId(payload.sesion_caja_id, mapaSesiones);
+
+  const { error: upsertError } = await supabase.from("gastos").upsert(
+    {
+      client_tx_id: op.client_tx_id,
+      sesion_caja_id:
+        sesionId && !sesionId.startsWith("offline-") ? sesionId : null,
+      usuario_id: (payload.usuario_id as string | null) ?? null,
+      descripcion: String(payload.descripcion || "Gasto"),
+      categoria: String(payload.categoria || "Operativo"),
+      monto: Number(payload.monto) || 0,
+      metodo_pago: String(payload.metodo_pago || "efectivo"),
+      created_at:
+        (payload.created_at as string | undefined) || new Date().toISOString(),
+    },
+    { onConflict: "client_tx_id", ignoreDuplicates: true },
+  );
+
+  if (upsertError) throw upsertError;
+}
+
+async function syncCerrarCaja(
+  op: OperacionOffline,
+  mapaSesiones: Map<string, string>,
+): Promise<void> {
+  const payload = op.payload;
+  const sesionId = resolverSesionId(payload.sesion_id, mapaSesiones);
+  if (!sesionId || sesionId.startsWith("offline-")) {
+    throw new Error("SESION_CAJA_PENDIENTE");
+  }
+
+  const { error } = await supabase
+    .from("sesiones_caja")
+    .update({
+      fecha_cierre:
+        (payload.fecha_cierre as string | undefined) ||
+        new Date().toISOString(),
+      monto_final_esperado: Number(payload.monto_final_esperado) || 0,
+      monto_final_real: Number(payload.monto_final_real) || 0,
+      diferencia: Number(payload.diferencia) || 0,
+      estado: "cerrada",
+    })
+    .eq("id", sesionId);
+
+  if (error) throw error;
+}
+
+export async function sincronizarColaOffline(): Promise<ResultadoSyncOffline> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    const cola = await leerColaOffline();
+    return {
+      procesadas: 0,
+      pendientes: cola.filter((o) => o.estado === "pendiente").length,
+      enRevision: cola.filter((o) => o.estado === "requiere_revision").length,
+    };
+  }
+
+  if (syncEnCurso) return syncEnCurso;
+
+  syncEnCurso = (async () => {
+    const cola = await leerColaOffline();
+    const ordenadas = [...cola].sort((a, b) => {
+      const prio = PRIORIDAD_TIPO[a.tipo] - PRIORIDAD_TIPO[b.tipo];
+      if (prio !== 0) return prio;
+      return a.created_at.localeCompare(b.created_at);
+    });
+
+    const mapaSesiones = new Map<string, string>();
+    let procesadas = 0;
+
+    for (const op of ordenadas) {
+      if (op.estado === "requiere_revision") continue;
+
+      const intentos = (op.intentos || 0) + 1;
+      await actualizarOperacionOffline(op.id, {
+        estado: "procesando",
+        intentos,
+      });
+
       try {
-        await ejecutarOperacion(op);
-        await eliminarDeColaOffline(op.id);
-        procesados++;
-      } catch {
-        // Si sigue sin conexión o falla la red, detiene para reintentar luego
-        break;
+        if (op.tipo === "ABRIR_CAJA") {
+          await syncAbrirCaja(op, mapaSesiones);
+        } else if (op.tipo === "INSERT_VENTA") {
+          await syncVentaIdempotente(op, mapaSesiones);
+        } else if (op.tipo === "INSERT_GASTO") {
+          await syncGastoIdempotente(op, mapaSesiones);
+        } else if (op.tipo === "CERRAR_CAJA") {
+          await syncCerrarCaja(op, mapaSesiones);
+        }
+
+        await eliminarOperacionOffline(op.id);
+        procesadas += 1;
+      } catch (err) {
+        const mensaje =
+          (err as { message?: string })?.message || "ERROR_SYNC_OFFLINE";
+        const estadoFinal: OperacionOffline["estado"] = esErrorNoReintentable(
+          err,
+        )
+          ? "requiere_revision"
+          : "pendiente";
+
+        await actualizarOperacionOffline(op.id, {
+          estado: estadoFinal,
+          intentos,
+          ultimoError: mensaje,
+        });
       }
     }
 
-    if (procesados > 0) {
-      sessionStorage.removeItem("pos_productos_cache");
-      sessionStorage.removeItem("stock_productos_cache");
-      sessionStorage.removeItem("almacen_productos_cache");
-      sessionStorage.removeItem("caja_resumen_cache");
-      sessionStorage.removeItem("gastos_turno_cache");
-      sessionStorage.removeItem("ventas_cache_turno");
-      sessionStorage.removeItem("ventas_cache_todas");
-
+    const restante = await leerColaOffline();
+    if (procesadas > 0) {
       try {
-        for (let i = sessionStorage.length - 1; i >= 0; i--) {
-          const clave = sessionStorage.key(i);
-          if (clave && clave.startsWith("ventas_pos_")) {
-            sessionStorage.removeItem(clave);
-          }
-        }
+        sessionStorage.removeItem("caja_resumen_cache");
+        sessionStorage.removeItem("stock_productos_cache");
+        sessionStorage.removeItem("pos_productos_cache");
       } catch {}
     }
-  } finally {
-    sincronizando = false;
-  }
 
-  return procesados;
+    return {
+      procesadas,
+      pendientes: restante.filter((o) => o.estado === "pendiente").length,
+      enRevision: restante.filter((o) => o.estado === "requiere_revision")
+        .length,
+    };
+  })().finally(() => {
+    syncEnCurso = null;
+  });
+
+  return syncEnCurso;
 }

@@ -8,6 +8,32 @@ export interface UsuarioPOS {
 const USER_KEY = "pos_usuario_activo";
 const LAST_EMAIL_KEY = "pos_ultimo_correo";
 
+const PREFIJOS_CACHE_SESION = [
+  "caja_resumen_cache",
+  "gastos_turno_cache",
+  "caja_historial_sesiones_cache",
+  "caja_historial_detalle_cache",
+  "stock_productos_cache",
+];
+
+export function limpiarCachesPorUsuario(): void {
+  if (typeof window === "undefined") return;
+
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (!key) continue;
+      if (
+        PREFIJOS_CACHE_SESION.some(
+          (prefijo) => key === prefijo || key.startsWith(`${prefijo}_`),
+        )
+      ) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {}
+}
+
 export function getUsuarioActual(): UsuarioPOS | null {
   if (typeof window === "undefined") return null;
   try {
@@ -42,8 +68,11 @@ export function rutaPermitidaParaRol(
 }
 
 export function guardarSesion(user: UsuarioPOS) {
+  if (typeof window === "undefined") return;
+
+  limpiarCachesPorUsuario();
   localStorage.setItem(USER_KEY, JSON.stringify(user));
-  localStorage.setItem(LAST_EMAIL_KEY, user.email);
+  localStorage.setItem(LAST_EMAIL_KEY, user.email.trim());
 }
 
 export function getUltimoCorreo(): string {
@@ -52,6 +81,9 @@ export function getUltimoCorreo(): string {
 }
 
 export function cerrarSesion() {
+  if (typeof window === "undefined") return;
+
+  limpiarCachesPorUsuario();
   localStorage.removeItem(USER_KEY);
   window.location.href = "/login";
 }

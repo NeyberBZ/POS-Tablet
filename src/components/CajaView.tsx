@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getCajaCache, setCajaCache, type SesionCaja } from "../lib/caja";
 import { cerrarSesion, getUsuarioActual } from "../lib/auth";
+import ColaOfflineBanner from "./ColaOfflineBanner";
 import {
   guardarDatoLocal,
   leerDatoLocal,
@@ -324,8 +325,10 @@ async function calcularResumenDirecto(
     gastosQuery = gastosQuery.eq("usuario_id", usuarioId);
   }
 
-  const [{ data: ventasData, error: errVentas }, { data: gastosData, error: errGastos }] =
-    await Promise.all([ventasQuery, gastosQuery]);
+  const [
+    { data: ventasData, error: errVentas },
+    { data: gastosData, error: errGastos },
+  ] = await Promise.all([ventasQuery, gastosQuery]);
 
   if (errVentas && filtrarPorUsuario && usuarioId) {
     const { data: todasVentas } = await supabase
@@ -355,8 +358,14 @@ async function calcularResumenDirecto(
 }
 
 function acumularDesdeFilas(
-  ventasData: Array<{ total?: number | string | null; metodo_pago?: string | null }>,
-  gastosData: Array<{ monto?: number | string | null; metodo_pago?: string | null }>,
+  ventasData: Array<{
+    total?: number | string | null;
+    metodo_pago?: string | null;
+  }>,
+  gastosData: Array<{
+    monto?: number | string | null;
+    metodo_pago?: string | null;
+  }>,
 ): ResumenCaja {
   const acumulado: ResumenCaja = {
     ...RESUMEN_INICIAL,
@@ -1031,7 +1040,9 @@ export default function CajaView() {
                 ];
 
                 const ventasDigitales = billeterasBase
-                  .map((clave) => [clave, det?.ventas?.[clave] ?? 0] as const)
+                  .map(
+                    (clave) => [clave, det?.ventas?.[clave] ?? 0] as const,
+                  )
                   .filter(([, monto]) => monto > 0);
 
                 const otrosDigitales = Object.entries(det?.ventas ?? {}).filter(
@@ -1280,6 +1291,8 @@ export default function CajaView() {
           </div>
         </div>
 
+        <ColaOfflineBanner onSyncCompleta={sincronizarTodo} />
+
         {esAdmin ? (
           <form
             onSubmit={abrirCaja}
@@ -1467,6 +1480,9 @@ export default function CajaView() {
           </button>
         </div>
       </div>
+
+      {/* Cola offline y conflictos (Paso 3) */}
+      <ColaOfflineBanner onSyncCompleta={sincronizarTodo} />
 
       {/* 1. Efectivo Esperado */}
       <div className="rounded-4xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-sm p-6 space-y-5">
@@ -1721,9 +1737,7 @@ export default function CajaView() {
                   >
                     S/ {Number(item.monto || 0).toFixed(2)}
                   </p>
-                  <p className="text-xs text-slate-600 truncate">
-                    {item.sub}
-                  </p>
+                  <p className="text-xs text-slate-600 truncate">{item.sub}</p>
                   {gastoDelMedio > 0 && (
                     <p className="text-[11px] font-semibold text-rose-600 truncate pt-0.5">
                       Gasto: -S/ {gastoDelMedio.toFixed(2)}
