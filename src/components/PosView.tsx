@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getCajaCache, setCajaCache, type SesionCaja } from "../lib/caja";
 import { cerrarSesion, getUsuarioActual } from "../lib/auth";
+import ColaOfflineBanner from "./ColaOfflineBanner";
 import {
   guardarDatoLocal,
   leerDatoLocal,
@@ -1069,6 +1070,8 @@ export default function PosView() {
           </button>
         </div>
       </div>
+
+      <ColaOfflineBanner onSyncCompleta={sincronizarPos} />
 
       {!cargandoCaja && !sesion && (
         <div className="rounded-2xl p-3.5 border border-amber-200/80 bg-amber-50/85 backdrop-blur-md text-amber-800 text-xs font-medium flex items-center justify-between gap-3 shadow-2xs">
