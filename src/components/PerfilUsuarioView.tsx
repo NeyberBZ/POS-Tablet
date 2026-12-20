@@ -32,13 +32,12 @@ const AVATARES_DISPONIBLES = [
 ] as const;
 
 export default function PerfilUsuarioView() {
-  const usuarioActual = getUsuarioActual();
+  const [montado, setMontado] = useState(false);
+  const [usuarioActual, setUsuarioActual] = useState<UsuarioPOS | null>(null);
 
-  const [nombre, setNombre] = useState(usuarioActual?.nombre ?? "");
-  const [email, setEmail] = useState(usuarioActual?.email ?? "");
-  const [avatar, setAvatar] = useState(
-    usuarioActual?.avatar || "/avatars/hombre_1.svg",
-  );
+  const [nombre, setNombre] = useState("");
+  const [email, setEmail] = useState("");
+  const [avatar, setAvatar] = useState("/avatars/hombre_1.svg");
   const [guardandoDatos, setGuardandoDatos] = useState(false);
 
   // Cambio de PIN (contraseña del POS)
@@ -57,36 +56,68 @@ export default function PerfilUsuarioView() {
   const [pushActivo, setPushActivo] = useState(false);
   const [activandoPush, setActivandoPush] = useState(false);
 
+  const usuarioId = usuarioActual?.id ?? null;
+
+  // Hidratación segura: leer localStorage solo en cliente
+  useEffect(() => {
+    const u = getUsuarioActual();
+    setUsuarioActual(u);
+    if (u) {
+      setNombre(u.nombre ?? "");
+      setEmail(u.email ?? "");
+      setAvatar(u.avatar || "/avatars/hombre_1.svg");
+    }
+    setMontado(true);
+  }, []);
+
   useEffect(() => {
     let cancelado = false;
+
     async function cargarAvatarActual() {
-      if (!usuarioActual?.id || !navigator.onLine) return;
+      if (!usuarioId || !navigator.onLine) return;
+
       const { data, error } = await supabase
         .from("usuarios_pos")
         .select("nombre, email, avatar")
-        .eq("id", usuarioActual.id)
+        .eq("id", usuarioId)
         .maybeSingle();
 
       if (cancelado || error || !data) return;
-      setNombre(data.nombre ?? usuarioActual.nombre);
-      setEmail(data.email ?? usuarioActual.email);
-      if (data.avatar) {
-        setAvatar(data.avatar);
-        guardarSesion({ ...usuarioActual, ...data });
-      }
+
+      setUsuarioActual((prev) => {
+        if (!prev) return prev;
+        const nombreSync = data.nombre ?? prev.nombre ?? "";
+        const emailSync = data.email ?? prev.email ?? "";
+        const avatarSync = data.avatar || prev.avatar || "/avatars/hombre_1.svg";
+
+        setNombre(nombreSync);
+        setEmail(emailSync);
+        setAvatar(avatarSync);
+
+        const actualizado: UsuarioPOS = {
+          ...prev,
+          nombre: nombreSync,
+          email: emailSync,
+          avatar: avatarSync,
+        };
+        guardarSesion(actualizado);
+        return actualizado;
+      });
     }
+
     void cargarAvatarActual();
     return () => {
       cancelado = true;
     };
-  }, [usuarioActual?.id]);
+  }, [usuarioId]);
 
   useEffect(() => {
     let cancelado = false;
 
     async function verificarSuscripcionPush() {
       if (
-        !usuarioActual?.id ||
+        !usuarioId ||
+        typeof window === "undefined" ||
         !("serviceWorker" in navigator) ||
         !("PushManager" in window)
       ) {
@@ -106,7 +137,7 @@ export default function PerfilUsuarioView() {
         const { data } = await supabase
           .from("push_suscripciones")
           .select("id")
-          .eq("usuario_id", usuarioActual.id)
+          .eq("usuario_id", usuarioId)
           .eq("endpoint", sub.endpoint)
           .eq("activo", true)
           .maybeSingle();
@@ -121,7 +152,17 @@ export default function PerfilUsuarioView() {
     return () => {
       cancelado = true;
     };
-  }, [usuarioActual?.id]);
+  }, [usuarioId]);
+
+  if (!montado) {
+    return (
+      <div className="max-w-xl mx-auto space-y-5 pb-8">
+        <div className="payno-card rounded-[28px] p-5 text-sm text-slate-500">
+          Cargando perfil...
+        </div>
+      </div>
+    );
+  }
 
   if (!usuarioActual) {
     return (
@@ -143,8 +184,8 @@ export default function PerfilUsuarioView() {
     e.preventDefault();
     if (!usuarioActual || guardandoDatos) return;
 
-    const nombreLimpio = nombre.trim();
-    const emailLimpio = email.trim().toLowerCase();
+    const nombreLimpio = (nombre ?? "").trim();
+    const emailLimpio = (email ?? "").trim().toLowerCase();
     if (!nombreLimpio || !emailLimpio) {
       toast.warning("Completa nombre y correo.");
       return;
@@ -161,14 +202,16 @@ export default function PerfilUsuarioView() {
 
       if (error) throw error;
 
+      const fila = Array.isArray(data) ? data[0] : data;
       const actualizado: UsuarioPOS = {
         id: usuarioActual.id,
         rol: usuarioActual.rol,
-        nombre: data?.nombre ?? nombreLimpio,
-        email: data?.email ?? emailLimpio,
-        avatar: data?.avatar ?? avatar,
+        nombre: fila?.nombre ?? nombreLimpio,
+        email: fila?.email ?? emailLimpio,
+        avatar: fila?.avatar ?? avatar,
       };
 
+      setUsuarioActual(actualizado);
       guardarSesion(actualizado);
       toast.success("Datos y avatar actualizados.");
     } catch (err) {
@@ -183,11 +226,15 @@ export default function PerfilUsuarioView() {
     e.preventDefault();
     if (!usuarioActual || guardandoPin) return;
 
-    if (!/^[0-9]{4,6}$/.test(pinNuevo)) {
+    const pinActualLimpio = pinActual ?? "";
+    const pinNuevoLimpio = pinNuevo ?? "";
+    const pinConfirmarLimpio = pinConfirmar ?? "";
+
+    if (!/^[0-9]{4,6}$/.test(pinNuevoLimpio)) {
       toast.warning("El nuevo PIN debe tener entre 4 y 6 dígitos.");
       return;
     }
-    if (pinNuevo !== pinConfirmar) {
+    if (pinNuevoLimpio !== pinConfirmarLimpio) {
       toast.warning("La confirmación del PIN no coincide.");
       return;
     }
@@ -196,8 +243,8 @@ export default function PerfilUsuarioView() {
     try {
       const { error } = await supabase.rpc("cambiar_pin_usuario_pos", {
         p_usuario_id: usuarioActual.id,
-        p_pin_actual: pinActual,
-        p_pin_nuevo: pinNuevo,
+        p_pin_actual: pinActualLimpio,
+        p_pin_nuevo: pinNuevoLimpio,
       });
 
       if (error) throw error;
@@ -227,7 +274,7 @@ export default function PerfilUsuarioView() {
     setEstadoPatron("neutral");
     try {
       const { error } = await supabase.rpc("establecer_patron_usuario_pos", {
-        p_email: email.trim().toLowerCase() || usuarioActual.email,
+        p_email: (email ?? "").trim().toLowerCase() || usuarioActual.email,
         p_patron: patronPendiente,
       });
 
@@ -256,7 +303,11 @@ export default function PerfilUsuarioView() {
   async function handleActivarPush() {
     if (activandoPush) return;
 
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    if (
+      typeof window === "undefined" ||
+      !("serviceWorker" in navigator) ||
+      !("PushManager" in window)
+    ) {
       toast.warning("Este navegador no soporta notificaciones Push.");
       return;
     }
@@ -518,7 +569,8 @@ export default function PerfilUsuarioView() {
             if (patronPendiente) setPatronPendiente("");
           }}
           onCompletar={(secuencia, clave) => {
-            if (!clave || secuencia.length < 4) {
+            const nodos = Array.isArray(secuencia) ? secuencia : [];
+            if (!clave || nodos.length < 4) {
               setEstadoPatron("error");
               toast.warning("Conecta al menos 4 puntos.");
               setTimeout(() => {
