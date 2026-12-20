@@ -63,7 +63,8 @@ export function rutaPermitidaParaRol(
     limpia === "/" ||
     limpia === "/ventas" ||
     limpia === "/gastos" ||
-    limpia === "/caja"
+    limpia === "/caja" ||
+    limpia === "/perfil"
   );
 }
 
